@@ -13,6 +13,7 @@ public class TabGroup {
     private boolean expanded;
     private final List<JTerminalPane> orderedMembers;
     private int placeholderIndex;
+    private String name;
 
     // Color scheme for groups 1-9
     private static final Color[] GROUP_COLORS = {
@@ -32,6 +33,7 @@ public class TabGroup {
         this.expanded = true;
         this.orderedMembers = new ArrayList<>();
         this.placeholderIndex = -1;
+        this.name = null; // Default to null, will show "Group N"
     }
 
     public int getGroupId() {
@@ -95,5 +97,23 @@ public class TabGroup {
      */
     public JTerminalPane getAnchorMember() {
         return orderedMembers.isEmpty() ? null : orderedMembers.get(0);
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    /**
+     * Get the display name for this group. Returns custom name if set, otherwise "Group N".
+     */
+    public String getDisplayName() {
+        if (name != null && !name.trim().isEmpty()) {
+            return name;
+        }
+        return "Group " + groupId;
     }
 }

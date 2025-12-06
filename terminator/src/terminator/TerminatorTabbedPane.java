@@ -117,17 +117,25 @@ public class TerminatorTabbedPane extends TabbedPane {
 
         // Tab group actions
         Component c = getComponentAt(index);
-        if (c instanceof JTerminalPane) {
+        if (c instanceof CollapsedGroupComponent) {
+            // Right-clicked on a collapsed group tab
+            CollapsedGroupComponent groupComponent = (CollapsedGroupComponent) c;
+            int groupId = groupComponent.getGroupId();
+            actions.add(new TerminatorMenuBar.RenameGroupAction(groupId));
+            actions.add(new TerminatorMenuBar.ToggleGroupExpansionAction(groupId));
+            actions.add(null);
+        } else if (c instanceof JTerminalPane) {
             JTerminalPane terminal = (JTerminalPane) c;
             Integer currentGroupId = getTabGroup(terminal);
 
             if (currentGroupId != null) {
-                // Tab is in a group - offer to remove from group
-                actions.add(new TerminatorMenuBar.RemoveFromGroupAction());
+                // Tab is in a group - offer to rename or remove from group
+                actions.add(new TerminatorMenuBar.RenameGroupAction());
+                actions.add(new TerminatorMenuBar.RemoveFromGroupAction(index));
             } else {
                 // Tab is not in a group - offer to assign to groups 1-9
                 for (int i = 1; i <= 9; i++) {
-                    actions.add(new TerminatorMenuBar.AssignToGroupAction(i));
+                    actions.add(new TerminatorMenuBar.AssignToGroupAction(i, index));
                 }
             }
             actions.add(null);
@@ -184,10 +192,11 @@ public class TerminatorTabbedPane extends TabbedPane {
     private synchronized void updateSpinnerVisibilities() {
         int index = getSelectedIndex();
         if (index != -1) {
-            TerminatorTabComponent component = (TerminatorTabComponent) getTabComponentAt(index);
-            if (component != null) {
-                component.stopActivityDisplay();
+            Component component = getTabComponentAt(index);
+            if (component instanceof TerminatorTabComponent) {
+                ((TerminatorTabComponent) component).stopActivityDisplay();
             }
+            // CollapsedGroupTabComponent doesn't have a spinner, so we ignore it
         }
     }
 
@@ -281,8 +290,11 @@ public class TerminatorTabbedPane extends TabbedPane {
 
         // Insert placeholder at the calculated position
         Component placeholder = createGroupPlaceholder(group);
-        insertTab("Group " + group.getGroupId(), null, placeholder, null, placeholderIndex);
-        // Note: We don't call setTabComponentAt because the placeholder IS the content, not a tab header component
+        insertTab(group.getDisplayName(), null, placeholder, null, placeholderIndex);
+
+        // Set custom tab component showing group name and indicator
+        CollapsedGroupTabComponent tabComponent = new CollapsedGroupTabComponent(group);
+        setTabComponentAt(placeholderIndex, tabComponent);
 
         group.setExpanded(false);
         System.err.println("Collapsed group " + group.getGroupId());
@@ -329,7 +341,7 @@ public class TerminatorTabbedPane extends TabbedPane {
     /**
      * Updates the visual indicator on a tab to show its group membership.
      */
-    private void updateTabGroupIndicator(int tabIndex, int groupId) {
+    private void updateTabGroupIndicator(int tabIndex, Integer groupId) {
         TerminatorTabComponent component = (TerminatorTabComponent) getTabComponentAt(tabIndex);
         if (component != null) {
             component.setGroupId(groupId);
@@ -361,7 +373,39 @@ public class TerminatorTabbedPane extends TabbedPane {
             // Update visual indicator
             int index = indexOfComponent(terminal);
             if (index != -1) {
-//                updateTabGroupIndicator(index, null);
+                updateTabGroupIndicator(index, null);
+            }
+        }
+    }
+
+    /**
+     * Gets a TabGroup by its ID.
+     */
+    public TabGroup getTabGroupById(int groupId) {
+        return tabGroups.get(groupId);
+    }
+
+    /**
+     * Refreshes the collapsed group placeholder to reflect name changes.
+     */
+    public void refreshCollapsedGroupPlaceholder(int groupId) {
+        TabGroup group = tabGroups.get(groupId);
+        if (group == null || group.isExpanded()) {
+            return;
+        }
+
+        int placeholderIndex = group.getPlaceholderIndex();
+        if (placeholderIndex >= 0 && placeholderIndex < getTabCount()) {
+            // Update the tab component to reflect the new name
+            Component tabComponent = getTabComponentAt(placeholderIndex);
+            if (tabComponent instanceof CollapsedGroupTabComponent) {
+                ((CollapsedGroupTabComponent) tabComponent).updateName();
+            }
+
+            // Also update tooltip
+            Component placeholder = getComponentAt(placeholderIndex);
+            if (placeholder instanceof CollapsedGroupComponent) {
+                ((CollapsedGroupComponent) placeholder).updateTooltip();
             }
         }
     }
@@ -531,6 +575,43 @@ public class TerminatorTabbedPane extends TabbedPane {
     }
 
     /**
+     * Tab component for a collapsed group (shown in the tab header).
+     */
+    private class CollapsedGroupTabComponent extends JPanel {
+        private final TabGroup group;
+
+        public CollapsedGroupTabComponent(TabGroup group) {
+            super(new BorderLayout(4, 0));
+            this.group = group;
+            setOpaque(false);
+
+            // Group name label
+            JLabel nameLabel = new JLabel(group.getDisplayName());
+            nameLabel.setOpaque(false);
+
+            // Group indicator
+            GroupIndicator indicator = new GroupIndicator();
+            indicator.setColor(group.getColor());
+            indicator.setNumber(group.getGroupId());
+            indicator.setVisible(true);
+            indicator.setPreferredSize(new Dimension(16, 16));
+
+            add(nameLabel, BorderLayout.CENTER);
+            add(indicator, BorderLayout.EAST);
+        }
+
+        public void updateName() {
+            // Find and update the name label
+            for (Component c : getComponents()) {
+                if (c instanceof JLabel) {
+                    ((JLabel) c).setText(group.getDisplayName());
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
      * Placeholder component shown when a group is collapsed.
      */
     private class CollapsedGroupComponent extends JPanel {
@@ -540,19 +621,25 @@ public class TerminatorTabbedPane extends TabbedPane {
             super(new BorderLayout());
             this.group = group;
 
-            JLabel label = new JLabel(String.valueOf(group.getGroupId()));
-            label.setFont(label.getFont().deriveFont(Font.BOLD, 20f));
-            label.setForeground(Color.WHITE);
-            label.setHorizontalAlignment(SwingConstants.CENTER);
-            label.setOpaque(true);
-            label.setBackground(group.getColor());
-            label.setPreferredSize(new Dimension(40, 30));
-            label.setBorder(BorderFactory.createCompoundBorder(
+            // Create a panel to hold both the large number and the small indicator
+            JPanel contentPanel = new JPanel(new BorderLayout(4, 0));
+            contentPanel.setOpaque(true);
+            contentPanel.setBackground(group.getColor());
+            contentPanel.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(group.getColor().darker(), 2),
                 BorderFactory.createEmptyBorder(4, 8, 4, 8)
             ));
 
-            add(label, BorderLayout.CENTER);
+            // Large number label
+            JLabel label = new JLabel(String.valueOf(group.getGroupId()));
+            label.setFont(label.getFont().deriveFont(Font.BOLD, 20f));
+            label.setForeground(Color.WHITE);
+            label.setHorizontalAlignment(SwingConstants.CENTER);
+            label.setOpaque(false);
+
+            contentPanel.add(label, BorderLayout.CENTER);
+
+            add(contentPanel, BorderLayout.CENTER);
             setOpaque(false);
 
             // Click to expand
@@ -565,7 +652,15 @@ public class TerminatorTabbedPane extends TabbedPane {
                 }
             });
 
-            setToolTipText("Group " + group.getGroupId() + " (" + group.getOrderedMembers().size() + " tabs) - Click to expand");
+            updateTooltip();
+        }
+
+        public void updateTooltip() {
+            setToolTipText(group.getDisplayName() + " (" + group.getOrderedMembers().size() + " tabs) - Click to expand");
+        }
+
+        public int getGroupId() {
+            return group.getGroupId();
         }
 
         @Override

@@ -803,43 +803,59 @@ public class TerminatorMenuBar extends EMenuBar {
     }
 
     /**
-     * Assigns the current tab to a specified group.
+     * Assigns a tab to a specified group.
      */
     public static class AssignToGroupAction extends AbstractAction {
         private final int groupId;
+        private final Integer tabIndex; // null means use selected tab
 
         public AssignToGroupAction(int groupId) {
             super("Assign to Group " + groupId);
             this.groupId = groupId;
+            this.tabIndex = null;
+        }
+
+        public AssignToGroupAction(int groupId, int tabIndex) {
+            super("Assign to Group " + groupId);
+            this.groupId = groupId;
+            this.tabIndex = tabIndex;
         }
 
         public void actionPerformed(ActionEvent e) {
             TerminatorFrame frame = getFocusedTerminatorFrame();
             if (frame != null && frame.hasTabbedPane()) {
                 TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
-                int currentIndex = tabbedPane.getSelectedIndex();
-                if (currentIndex != -1) {
-                    tabbedPane.assignTabToGroup(currentIndex, groupId);
+                int targetIndex = tabIndex != null ? tabIndex : tabbedPane.getSelectedIndex();
+                if (targetIndex != -1) {
+                    tabbedPane.assignTabToGroup(targetIndex, groupId);
                 }
             }
         }
     }
 
     /**
-     * Removes the current tab from its group.
+     * Removes a tab from its group.
      */
     public static class RemoveFromGroupAction extends AbstractAction {
+        private final Integer tabIndex; // null means use selected tab
+
         public RemoveFromGroupAction() {
             super("Remove from Group");
+            this.tabIndex = null;
+        }
+
+        public RemoveFromGroupAction(int tabIndex) {
+            super("Remove from Group");
+            this.tabIndex = tabIndex;
         }
 
         public void actionPerformed(ActionEvent e) {
             TerminatorFrame frame = getFocusedTerminatorFrame();
             if (frame != null && frame.hasTabbedPane()) {
                 TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
-                int currentIndex = tabbedPane.getSelectedIndex();
-                if (currentIndex != -1) {
-                    Component c = tabbedPane.getComponentAt(currentIndex);
+                int targetIndex = tabIndex != null ? tabIndex : tabbedPane.getSelectedIndex();
+                if (targetIndex != -1) {
+                    Component c = tabbedPane.getComponentAt(targetIndex);
                     if (c instanceof JTerminalPane) {
                         tabbedPane.removeFromGroup((JTerminalPane) c);
                     }
@@ -849,6 +865,10 @@ public class TerminatorMenuBar extends EMenuBar {
 
         @Override
         public boolean isEnabled() {
+            if (tabIndex != null) {
+                // Always enabled if we have a specific tab index
+                return true;
+            }
             TerminatorFrame frame = getFocusedTerminatorFrame();
             if (frame != null && frame.hasTabbedPane()) {
                 TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
@@ -861,6 +881,107 @@ public class TerminatorMenuBar extends EMenuBar {
                 }
             }
             return false;
+        }
+    }
+
+    /**
+     * Renames a tab group with a custom name.
+     */
+    public static class RenameGroupAction extends AbstractAction {
+        private final Integer groupId; // null means get from current terminal
+
+        public RenameGroupAction() {
+            super("Rename Group...");
+            this.groupId = null;
+        }
+
+        public RenameGroupAction(int groupId) {
+            super("Rename Group...");
+            this.groupId = groupId;
+        }
+
+        public void actionPerformed(ActionEvent e) {
+            TerminatorFrame frame = getFocusedTerminatorFrame();
+            if (frame != null && frame.hasTabbedPane()) {
+                TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
+                Integer targetGroupId = groupId;
+
+                // If no groupId specified, get it from the current terminal
+                if (targetGroupId == null) {
+                    int currentIndex = tabbedPane.getSelectedIndex();
+                    if (currentIndex != -1) {
+                        Component c = tabbedPane.getComponentAt(currentIndex);
+                        if (c instanceof JTerminalPane) {
+                            JTerminalPane terminal = (JTerminalPane) c;
+                            targetGroupId = tabbedPane.getTabGroup(terminal);
+                        }
+                    }
+                }
+
+                if (targetGroupId != null) {
+                    TabGroup group = tabbedPane.getTabGroupById(targetGroupId);
+                    if (group != null) {
+                        String currentName = group.getName();
+                        String newName = (String) JOptionPane.showInputDialog(
+                            frame,
+                            "Enter a name for group " + targetGroupId + ":",
+                            "Rename Tab Group",
+                            JOptionPane.PLAIN_MESSAGE,
+                            null,
+                            null,
+                            currentName != null ? currentName : ""
+                        );
+
+                        if (newName != null) {
+                            group.setName(newName);
+                            // If the group is currently collapsed, update the placeholder
+                            if (!group.isExpanded()) {
+                                tabbedPane.refreshCollapsedGroupPlaceholder(targetGroupId);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        @Override
+        public boolean isEnabled() {
+            if (groupId != null) {
+                // Always enabled if we have a specific group ID
+                return true;
+            }
+            TerminatorFrame frame = getFocusedTerminatorFrame();
+            if (frame != null && frame.hasTabbedPane()) {
+                TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
+                int currentIndex = tabbedPane.getSelectedIndex();
+                if (currentIndex != -1) {
+                    Component c = tabbedPane.getComponentAt(currentIndex);
+                    if (c instanceof JTerminalPane) {
+                        return tabbedPane.getTabGroup((JTerminalPane) c) != null;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Toggles the expansion state of a tab group.
+     */
+    public static class ToggleGroupExpansionAction extends AbstractAction {
+        private final int groupId;
+
+        public ToggleGroupExpansionAction(int groupId) {
+            super("Expand Group");
+            this.groupId = groupId;
+        }
+
+        public void actionPerformed(ActionEvent e) {
+            TerminatorFrame frame = getFocusedTerminatorFrame();
+            if (frame != null && frame.hasTabbedPane()) {
+                TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
+                tabbedPane.toggleGroupExpansion(groupId);
+            }
         }
     }
 }
