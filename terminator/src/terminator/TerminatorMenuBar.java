@@ -801,4 +801,66 @@ public class TerminatorMenuBar extends EMenuBar {
             frame.moveCurrentTab(delta);
         }
     }
+
+    /**
+     * Assigns the current tab to a specified group.
+     */
+    public static class AssignToGroupAction extends AbstractAction {
+        private final int groupId;
+
+        public AssignToGroupAction(int groupId) {
+            super("Assign to Group " + groupId);
+            this.groupId = groupId;
+        }
+
+        public void actionPerformed(ActionEvent e) {
+            TerminatorFrame frame = getFocusedTerminatorFrame();
+            if (frame != null && frame.hasTabbedPane()) {
+                TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
+                int currentIndex = tabbedPane.getSelectedIndex();
+                if (currentIndex != -1) {
+                    tabbedPane.assignTabToGroup(currentIndex, groupId);
+                }
+            }
+        }
+    }
+
+    /**
+     * Removes the current tab from its group.
+     */
+    public static class RemoveFromGroupAction extends AbstractAction {
+        public RemoveFromGroupAction() {
+            super("Remove from Group");
+        }
+
+        public void actionPerformed(ActionEvent e) {
+            TerminatorFrame frame = getFocusedTerminatorFrame();
+            if (frame != null && frame.hasTabbedPane()) {
+                TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
+                int currentIndex = tabbedPane.getSelectedIndex();
+                if (currentIndex != -1) {
+                    Component c = tabbedPane.getComponentAt(currentIndex);
+                    if (c instanceof JTerminalPane) {
+                        tabbedPane.removeFromGroup((JTerminalPane) c);
+                    }
+                }
+            }
+        }
+
+        @Override
+        public boolean isEnabled() {
+            TerminatorFrame frame = getFocusedTerminatorFrame();
+            if (frame != null && frame.hasTabbedPane()) {
+                TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
+                int currentIndex = tabbedPane.getSelectedIndex();
+                if (currentIndex != -1) {
+                    Component c = tabbedPane.getComponentAt(currentIndex);
+                    if (c instanceof JTerminalPane) {
+                        return tabbedPane.getTabGroup((JTerminalPane) c) != null;
+                    }
+                }
+            }
+            return false;
+        }
+    }
 }

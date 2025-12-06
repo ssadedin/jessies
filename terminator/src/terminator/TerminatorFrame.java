@@ -38,11 +38,14 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
             title.append("[").append(terminalSize.width).append(" x ").append(terminalSize.height).append("] ");
         }
         if (terminals.size() >= 1) {
-            JTerminalPane pane;
+            JTerminalPane pane = null;
             if (tabbedPane == null) {
                 pane = terminals.get(0);
             } else {
-                pane = (JTerminalPane) tabbedPane.getSelectedComponent();
+                Component selected = tabbedPane.getSelectedComponent();
+                if (selected instanceof JTerminalPane) {
+                    pane = (JTerminalPane) selected;
+                }
             }
             if (pane != null) {
                 title.append(pane.getTerminalName());
@@ -226,19 +229,58 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
         }
         return tabbedPane.getTabCount();
     }
-    
+
+    public boolean hasTabbedPane() {
+        return tabbedPane != null;
+    }
+
+    public TerminatorTabbedPane getTabbedPane() {
+        return tabbedPane;
+    }
+
     public void detachCurrentTab() {
-        JTerminalPane escapee = (JTerminalPane) tabbedPane.getSelectedComponent();
+        Component selected = tabbedPane.getSelectedComponent();
+        if (!(selected instanceof JTerminalPane)) {
+            return; // Can't detach a collapsed group placeholder
+        }
+        JTerminalPane escapee = (JTerminalPane) selected;
+        // Remove from group before detaching
+        tabbedPane.removeFromGroup(escapee);
         terminals.remove(escapee);
         closeTab(escapee);
         Terminator.getSharedInstance().openFrame(escapee);
     }
     
     public void cycleTab(int delta) {
-        if (tabbedPane != null) {
-            int tabCount = tabbedPane.getTabCount();
-            tabbedPane.setSelectedIndex((tabbedPane.getSelectedIndex() + delta + tabCount) % tabCount);
+        if (tabbedPane == null) {
+            return;
         }
+
+        int tabCount = tabbedPane.getTabCount();
+        if (tabCount == 0) {
+            return;
+        }
+
+        int currentIndex = tabbedPane.getSelectedIndex();
+        int nextIndex = currentIndex;
+        int attempts = 0;
+
+        // Keep cycling until we find a JTerminalPane (not a collapsed group placeholder)
+        do {
+            nextIndex = (nextIndex + delta + tabCount) % tabCount;
+            attempts++;
+
+            // Prevent infinite loop if all tabs are placeholders (shouldn't happen)
+            if (attempts > tabCount) {
+                break;
+            }
+
+            Component component = tabbedPane.getComponentAt(nextIndex);
+            if (component instanceof JTerminalPane) {
+                tabbedPane.setSelectedIndex(nextIndex);
+                return;
+            }
+        } while (nextIndex != currentIndex);
     }
     
     public void setSelectedTabIndex(int index) {
@@ -267,6 +309,8 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
      * Removes the given terminal when there's more than one terminal in the frame.
      */
     private void closeTab(JTerminalPane victim) {
+        // Remove from group before closing
+        tabbedPane.removeFromGroup(victim);
         tabbedPane.remove(victim);
         if (tabbedPane.getTabCount() == 0) {
             // FIXME: how can we ever get here?

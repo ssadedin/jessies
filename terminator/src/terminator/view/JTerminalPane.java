@@ -606,6 +606,15 @@ public class JTerminalPane extends JPanel {
                 return;
             }
 
+            // Filter out tab group shortcuts (Ctrl+1-9 and Ctrl+Shift+1-9)
+            if (event.isControlDown() && !event.isAltDown() && !event.isMetaDown()) {
+                char keyChar = event.getKeyChar();
+                if (keyChar >= '1' && keyChar <= '9') {
+                    event.consume();
+                    return;
+                }
+            }
+
             if(copyMode) {
 				if(event.getKeyCode() == KeyEvent.VK_ESCAPE) {
 					JTerminalPane.this.toggleCopyMode();
@@ -815,6 +824,34 @@ public class JTerminalPane extends JPanel {
          */
         private boolean doKeyboardTabAction(KeyEvent e) {
             final int keyCode = e.getKeyCode();
+
+            // Tab group assignment: Ctrl+Shift+1-9
+            if (e.isControlDown() && e.isShiftDown() && !e.isAltDown() && !e.isMetaDown() &&
+                keyCode >= KeyEvent.VK_1 && keyCode <= KeyEvent.VK_9) {
+                int groupId = keyCode - KeyEvent.VK_0;
+                TerminatorFrame frame = (TerminatorFrame) host;
+                if (frame != null && frame.hasTabbedPane()) {
+                    TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
+                    int currentTabIndex = tabbedPane.getSelectedIndex();
+                    if (currentTabIndex != -1) {
+                        tabbedPane.assignTabToGroup(currentTabIndex, groupId);
+                    }
+                }
+                return true;
+            }
+
+            // Tab group toggle: Ctrl+1-9 (no shift, no alt, no meta)
+            if (e.isControlDown() && !e.isShiftDown() && !e.isAltDown() && !e.isMetaDown() &&
+                keyCode >= KeyEvent.VK_1 && keyCode <= KeyEvent.VK_9) {
+                int groupId = keyCode - KeyEvent.VK_0;
+                TerminatorFrame frame = (TerminatorFrame) host;
+                if (frame != null && frame.hasTabbedPane()) {
+                    TerminatorTabbedPane tabbedPane = frame.getTabbedPane();
+                    tabbedPane.toggleGroupExpansion(groupId);
+                }
+                return true;
+            }
+
             if (e.isControlDown() && keyCode == KeyEvent.VK_TAB) {
                 // Emulates Firefox's control-tab/control-shift-tab cycle-tab behavior.
                 // This is Terminator's native keystroke in the case where we're using Ctrl+Shift as our default modifier for shortcuts.
