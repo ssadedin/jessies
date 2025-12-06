@@ -11,6 +11,7 @@ import terminator.view.*;
 
 public class TerminatorTabbedPane extends TabbedPane {
     private static final TabDragger TAB_DRAGGER = new TabDragger();
+    private final Map<Integer, TabGroup> tabGroups = new HashMap<>();
     
     /**
      * Lets the user drag tabs to reorder them.
