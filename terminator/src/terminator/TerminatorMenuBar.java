@@ -49,7 +49,10 @@ public class TerminatorMenuBar extends EMenuBar {
         menu.addSeparator();
         menu.add(new ShowInfoAction());
         menu.add(new ResetAction());
-
+        
+        menu.addSeparator();
+        menu.add(new SetWindowNameAction());
+        
         return menu;
     }
 
@@ -777,7 +780,35 @@ public class TerminatorMenuBar extends EMenuBar {
             frame.cycleTab(delta);
         }
     }
+<<<<<<< HEAD
 
+=======
+    
+    public static class SetWindowNameAction extends AbstractFrameAction {
+        public SetWindowNameAction() {
+            super("Set Window Name...");
+            putValue(ACCELERATOR_KEY, TerminatorMenuBar.makeShiftedKeyStroke("W"));
+        }
+        
+        @Override
+        protected void performFrameAction(TerminatorFrame frame) {
+            String currentName = frame.getWindowName();
+            String newName = (String) JOptionPane.showInputDialog(
+                frame,
+                "Enter a name for this window (leave empty to clear):",
+                "Set Window Name",
+                JOptionPane.PLAIN_MESSAGE,
+                null,
+                null,
+                currentName != null ? currentName : ""
+            );
+            if (newName != null) {
+                frame.setWindowName(newName);
+            }
+        }
+    }
+    
+>>>>>>> 5b02d479 (feat: add "Set Window Name" menu option to customize window titles)
     public static class MoveTabAction extends AbstractTabAction {
         private int delta;
 

@@ -22,6 +22,8 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
     
     private boolean settingAlpha = false;
     
+    private String windowName = null;
+    
     public TerminatorFrame(List<JTerminalPane> initialTerminalPanes) {
         super("Terminator");
         terminals = new ArrayList<JTerminalPane>(initialTerminalPanes);
@@ -36,6 +38,9 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
         StringBuilder title = new StringBuilder();
         if (terminalSize != null) {
             title.append("[").append(terminalSize.width).append(" x ").append(terminalSize.height).append("] ");
+        }
+        if (windowName != null && !windowName.isEmpty()) {
+            title.append(windowName).append(" \u2014 ");
         }
         if (terminals.size() >= 1) {
             JTerminalPane pane = null;
@@ -438,6 +443,15 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
         settingAlpha = true;
         GuiUtilities.setFrameAlpha(this, alpha);
         settingAlpha = false;
+    }
+    
+    public void setWindowName(String name) {
+        this.windowName = (name != null && name.isEmpty()) ? null : name;
+        updateFrameTitle();
+    }
+    
+    public String getWindowName() {
+        return windowName;
     }
     
     public void optionsDidChange() {
