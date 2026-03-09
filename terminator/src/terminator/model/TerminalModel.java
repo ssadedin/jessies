@@ -605,6 +605,51 @@ public class TerminalModel {
         linesChangedFrom(cursorPosition.getLineIndex());
     }
     
+    /** Erases count characters at the cursor position, replacing them with spaces. Does not move the cursor. */
+    public void eraseCharacters(int count) {
+        TextLine line = getTextLine(cursorPosition.getLineIndex());
+        int start = cursorPosition.getCharOffset();
+        int end = Math.min(start + count, Math.max(line.length(), start));
+        // Replace the erased region with spaces using the current style (for BCE).
+        if (start < line.length()) {
+            int eraseEnd = Math.min(start + count, line.length());
+            line.writeTextAt(start, StringUtilities.nCopies(eraseEnd - start, ' '), currentStyle);
+        }
+        lineIsDirty(cursorPosition.getLineIndex() + 1);
+        linesChangedFrom(cursorPosition.getLineIndex());
+    }
+    
+    /** Inserts count blank characters at the cursor position, shifting existing text right. */
+    public void insertCharacters(int count) {
+        TextLine line = getTextLine(cursorPosition.getLineIndex());
+        int start = cursorPosition.getCharOffset();
+        String blanks = StringUtilities.nCopies(count, ' ');
+        line.insertTextAt(start, blanks, currentStyle);
+        // Trim the line to the screen width.
+        if (line.length() > width) {
+            line.killText(width, line.length());
+        }
+        lineIsDirty(cursorPosition.getLineIndex() + 1);
+        linesChangedFrom(cursorPosition.getLineIndex());
+    }
+    
+    /** Repeats the preceding graphic character count times. */
+    public void repeatPrecedingCharacter(int count) {
+        TextLine line = getTextLine(cursorPosition.getLineIndex());
+        int offset = cursorPosition.getCharOffset();
+        if (offset == 0 || offset > line.length()) {
+            return;
+        }
+        String ch = line.getString().substring(offset - 1, offset);
+        Style style = line.getStyleAt(offset - 1);
+        StringBuilder repeated = new StringBuilder(count);
+        for (int i = 0; i < count; i++) {
+            repeated.append(ch);
+        }
+        line.writeTextAt(offset, repeated.toString(), style);
+        textAdded(count);
+    }
+    
     public void killHorizontally(boolean fromStart, boolean toEnd) {
         if (!fromStart && !toEnd) {
             throw new IllegalArgumentException("fromStart=" + fromStart + " toEnd=" + toEnd);
@@ -615,9 +660,18 @@ public class TerminalModel {
             // If clearing before current position, we have to leave spaces.
             // The current position is included in the deletion, hence + 1.
             line.writeTextAt(0, StringUtilities.nCopies(cursorPosition.getCharOffset() + 1, ' '), currentStyle);
+        } else if (fromStart) {
+            // Erase entire line: fill with spaces up to cursor, then kill the rest.
+            line.setBackground(currentStyle.getRawBackground());
+            if (cursorPosition.getCharOffset() < oldLineLength) {
+                line.writeTextAt(0, StringUtilities.nCopies(cursorPosition.getCharOffset() + 1, ' '), currentStyle);
+                line.killText(cursorPosition.getCharOffset() + 1, oldLineLength);
+            } else {
+                line.killText(0, oldLineLength);
+            }
         } else {
             line.setBackground(currentStyle.getRawBackground());
-            int start = fromStart ? 0 : cursorPosition.getCharOffset();
+            int start = cursorPosition.getCharOffset();
             line.killText(start, oldLineLength);
         }
         lineIsDirty(cursorPosition.getLineIndex() + 1);  // cursorPosition.y's line still has a valid *start* index.

@@ -52,6 +52,9 @@ public class CSIEscapeAction implements TerminalAction {
         case 'L': return "Insert lines";
         case 'M': return "Delete lines";
         case 'P': return "Delete characters";
+        case 'X': return "Erase characters";
+        case '@': return "Insert characters";
+        case 'b': return "Repeat preceding character";
         case 'g': return "Clear tabs";
         case 'h': return "Set DEC private mode";
         case 'l': return "Clear DEC private mode";
@@ -103,10 +106,16 @@ public class CSIEscapeAction implements TerminalAction {
             return deleteLines(model, midSequence);
         case 'P':
             return deleteCharacters(model, midSequence);
+        case 'X':
+            return eraseCharacters(model, midSequence);
         case 'S':
             return scrollRegion(model, midSequence, true);
         case 'T':
             return scrollRegion(model, midSequence, false);
+        case '@':
+            return insertCharacters(model, midSequence);
+        case 'b':
+            return repeatPrecedingCharacter(model, midSequence);
         case 'g':
             return clearTabs(model, midSequence);
         case 'h':
@@ -290,6 +299,24 @@ public class CSIEscapeAction implements TerminalAction {
     private boolean deleteCharacters(TerminalModel model, String seq) {
         int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
         model.deleteCharacters(count);
+        return true;
+    }
+    
+    private boolean eraseCharacters(TerminalModel model, String seq) {
+        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        model.eraseCharacters(count);
+        return true;
+    }
+    
+    private boolean insertCharacters(TerminalModel model, String seq) {
+        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        model.insertCharacters(count);
+        return true;
+    }
+    
+    private boolean repeatPrecedingCharacter(TerminalModel model, String seq) {
+        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        model.repeatPrecedingCharacter(count);
         return true;
     }
     
