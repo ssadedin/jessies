@@ -17,6 +17,10 @@ import org.jessies.test.*;
  * text. The last line is the cursor line, with the cursor at its end. Header keys (all optional):
  * expect-scenario, expect-command (yes, no or any), expect-insertable (yes or no), expect-mentions
  * (comma-separated alternatives, any of which counts, case-insensitive), alternate-buffer (true or false), title.
+ * 
+ * With --classify-only, only the classification pass runs and only expect-scenario and expect-insertable are
+ * checked, which makes tuning the classifier prompt much quicker. --templates DIR adds a directory of templates
+ * that override the bundled and user ones, for comparing prompt variants.
  */
 public final class PromptEval {
     record Fixture(String name, Map<String, String> header, List<String> lines) {
@@ -57,21 +61,24 @@ public final class PromptEval {
     /**
      * Returns a description of each failed expectation (empty if they were all met).
      */
-    static List<String> check(Fixture fixture, Outcome outcome) {
+    static List<String> check(Fixture fixture, Outcome outcome, boolean classifyOnly) {
         ArrayList<String> failures = new ArrayList<>();
         String expectedScenario = fixture.header().get("expect-scenario");
         if (expectedScenario != null && !expectedScenario.equals(outcome.scenario())) {
             failures.add("scenario was " + outcome.scenario() + ", expected " + expectedScenario);
+        }
+        String expectInsertable = fixture.header().get("expect-insertable");
+        if (expectInsertable != null && expectInsertable.equals("yes") != outcome.insertable()) {
+            failures.add("expected the request " + (expectInsertable.equals("yes") ? "to be" : "not to be") + " insertable");
+        }
+        if (classifyOnly) {
+            return failures;
         }
         String expectCommand = fixture.header().getOrDefault("expect-command", "any");
         if (expectCommand.equals("yes") && outcome.reply().command().isEmpty()) {
             failures.add("expected a COMMAND reply");
         } else if (expectCommand.equals("no") && outcome.reply().command().isPresent()) {
             failures.add("expected an explanation, not a COMMAND reply");
-        }
-        String expectInsertable = fixture.header().get("expect-insertable");
-        if (expectInsertable != null && expectInsertable.equals("yes") != outcome.insertable()) {
-            failures.add("expected the request " + (expectInsertable.equals("yes") ? "to be" : "not to be") + " insertable");
         }
         String mentions = fixture.header().get("expect-mentions");
         if (mentions != null) {
@@ -84,7 +91,7 @@ public final class PromptEval {
         return failures;
     }
 
-    static Outcome run(Fixture fixture, LlmSettings settings, LlmFiles.Loaded files, OpenAiClient client) throws Exception {
+    static Outcome run(Fixture fixture, LlmSettings settings, LlmFiles.Loaded files, OpenAiClient client, boolean classifyOnly) throws Exception {
         TerminalSnapshot snapshot = fixture.snapshot(settings.contextChars());
         long classifyMillis = 0;
         SuggestionPipeline.Choice choice = SuggestionPipeline.chooseWithoutClassifier(snapshot, settings).orElse(null);
@@ -94,10 +101,13 @@ public final class PromptEval {
             classifyMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             choice = Classifier.interpret(classification, snapshot, files.templates());
         }
+        String scenario = files.templates().template(choice.templateName()).flatMap(PromptTemplates.Template::scenario).orElse(choice.templateName());
+        if (classifyOnly) {
+            return new Outcome(scenario, choice.insertableRequest().isPresent(), SuggestionReply.parse(""), classifyMillis, 0, choice.notes());
+        }
         long start = System.nanoTime();
         String answer = complete(client, SuggestionPipeline.prepare(snapshot, settings, files, choice).chatRequest());
         long answerMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-        String scenario = files.templates().template(choice.templateName()).flatMap(PromptTemplates.Template::scenario).orElse(choice.templateName());
         return new Outcome(scenario, choice.insertableRequest().isPresent(), SuggestionReply.parse(answer), classifyMillis, answerMillis, choice.notes());
     }
 
@@ -113,7 +123,7 @@ public final class PromptEval {
     }
 
     private static void usage() {
-        System.err.println("usage: PromptEval --endpoint URL --model MODEL [--classifier-model MODEL] [--context-chars N] [--fixtures DIR] [FIXTURE-NAME...]");
+        System.err.println("usage: PromptEval --endpoint URL --model MODEL [--classifier-model MODEL] [--context-chars N] [--fixtures DIR] [--templates DIR] [--classify-only] [FIXTURE-NAME...]");
         System.exit(2);
     }
 
@@ -124,6 +134,8 @@ public final class PromptEval {
         int contextChars = 8000;
         Path fixturesDirectory = Paths.get(System.getProperty("org.jessies.projectRoot", "terminator"), "tests", "llm-eval");
         ArrayList<String> only = new ArrayList<>();
+        ArrayList<Path> extraTemplates = new ArrayList<>();
+        boolean classifyOnly = false;
         for (int i = 0; i < args.length; ++i) {
             switch (args[i]) {
                 case "--endpoint" -> endpoint = args[++i];
@@ -131,6 +143,8 @@ public final class PromptEval {
                 case "--classifier-model" -> classifierModel = args[++i];
                 case "--context-chars" -> contextChars = Integer.parseInt(args[++i]);
                 case "--fixtures" -> fixturesDirectory = Paths.get(args[++i]);
+                case "--templates" -> extraTemplates.add(Paths.get(args[++i]));
+                case "--classify-only" -> classifyOnly = true;
                 default -> {
                     if (args[i].startsWith("--")) {
                         usage();
@@ -150,7 +164,7 @@ public final class PromptEval {
 
         LlmSettings settings = new LlmSettings(true, endpoint, model, classifierModel != null ? classifierModel : model, Optional.ofNullable(System.getenv("TERMINATOR_LLM_API_KEY")), contextChars, false, false, true, List.of("#", "--", "//"), Duration.ofMinutes(5), 85, false);
         // The user's own templates, context and redaction patterns are used, so they can be tuned too.
-        LlmFiles.Loaded files = LlmFiles.load();
+        LlmFiles.Loaded files = LlmFiles.load(extraTemplates);
         files.warnings().forEach(warning -> System.out.println("Warning: " + warning));
 
         List<Path> fixtureFiles;
@@ -164,7 +178,7 @@ public final class PromptEval {
         });
         OpenAiClient client = OpenAiClient.forSettings(settings, executor);
 
-        System.out.println("# Prompt evaluation: " + model + (classifierModel != null ? " (classifier " + classifierModel + ")" : "") + " at " + endpoint + "\n");
+        System.out.println("# Prompt evaluation: " + model + (classifierModel != null ? " (classifier " + classifierModel + ")" : "") + " at " + endpoint + (classifyOnly ? ", classification only" : "") + (extraTemplates.isEmpty() ? "" : ", templates from " + extraTemplates) + "\n");
         int passed = 0;
         int total = 0;
         StringBuilder summary = new StringBuilder("| Fixture | Result | Scenario | Classify | Answer |\n|---|---|---|---|---|\n");
@@ -177,8 +191,8 @@ public final class PromptEval {
             Fixture fixture = parseFixture(name, Files.readString(file, StandardCharsets.UTF_8));
             System.out.println("## " + name + "\n");
             try {
-                Outcome outcome = run(fixture, settings, files, client);
-                List<String> failures = check(fixture, outcome);
+                Outcome outcome = run(fixture, settings, files, client, classifyOnly);
+                List<String> failures = check(fixture, outcome, classifyOnly);
                 if (failures.isEmpty()) {
                     ++passed;
                 }
@@ -211,12 +225,16 @@ public final class PromptEval {
 
     @Test private static void testCheck() {
         Fixture fixture = parseFixture("f", "expect-scenario: command-error\nexpect-command: yes\nexpect-insertable: no\nexpect-mentions: chmod, permission\n---\n$ ./deploy.sh\n");
-        Assert.equals(check(fixture, new Outcome("command-error", false, SuggestionReply.parse("COMMAND: chmod +x deploy.sh"), 0, 0, List.of())), List.of());
-        Assert.equals(check(fixture, new Outcome("explain", true, SuggestionReply.parse("It's a script."), 0, 0, List.of())), List.of(
+        Assert.equals(check(fixture, new Outcome("command-error", false, SuggestionReply.parse("COMMAND: chmod +x deploy.sh"), 0, 0, List.of()), false), List.of());
+        Outcome wrong = new Outcome("explain", true, SuggestionReply.parse("It's a script."), 0, 0, List.of());
+        Assert.equals(check(fixture, wrong, false), List.of(
                 "scenario was explain, expected command-error",
-                "expected a COMMAND reply",
                 "expected the request not to be insertable",
+                "expected a COMMAND reply",
                 "reply mentions none of: chmod, permission"));
+        Assert.equals(check(fixture, wrong, true), List.of(
+                "scenario was explain, expected command-error",
+                "expected the request not to be insertable"));
     }
 
     @Test private static void testBundledFixturesParse() throws IOException {

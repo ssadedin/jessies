@@ -1,0 +1,27 @@
+expect-scenario: explain
+expect-command: no
+expect-mentions: postgres, volume, 5432, depends_on
+title: simon@zenith: ~/work/tracker
+---
+simon@zenith:~/work/tracker$ cat docker-compose.yml
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: tracker
+      POSTGRES_USER: tracker
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+  api:
+    build: .
+    depends_on:
+      - db
+    environment:
+      DATABASE_URL: postgresql://tracker@db:5432/tracker
+    ports:
+      - "8000:8000"
+volumes:
+  dbdata:
+simon@zenith:~/work/tracker$ 

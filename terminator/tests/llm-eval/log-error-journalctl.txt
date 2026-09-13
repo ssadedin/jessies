@@ -1,0 +1,15 @@
+expect-scenario: log-error
+expect-mentions: 8080, address already in use, port
+title: deploy@web01: ~
+---
+deploy@web01:~$ journalctl -u sampletracker -n 9 --no-pager
+Sep 12 08:59:58 web01 systemd[1]: Started sampletracker.service - Sample Tracker.
+Sep 12 09:00:01 web01 java[40211]: 09:00:01.311 INFO  Starting SampleTrackerApplication v2.3.1
+Sep 12 09:00:04 web01 java[40211]: 09:00:04.902 WARN  Web server failed to start. Port 8080 was already in use.
+Sep 12 09:00:04 web01 java[40211]: 09:00:04.915 ERROR Application run failed
+Sep 12 09:00:04 web01 java[40211]: org.springframework.boot.web.server.PortInUseException: Port 8080 is already in use
+Sep 12 09:00:04 web01 java[40211]: Caused by: java.net.BindException: Address already in use
+Sep 12 09:00:05 web01 systemd[1]: sampletracker.service: Main process exited, code=exited, status=1/FAILURE
+Sep 12 09:00:05 web01 systemd[1]: sampletracker.service: Failed with result 'exit-code'.
+Sep 12 09:00:15 web01 systemd[1]: sampletracker.service: Scheduled restart job, restart counter is at 5.
+deploy@web01:~$ 
