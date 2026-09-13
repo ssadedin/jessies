@@ -1,0 +1,17 @@
+expect-scenario: command-error
+expect-mentions: string.h, include, strlen, declaration
+title: simon@zenith: ~/src/bamstats
+---
+simon@zenith:~/src/bamstats$ make
+cc -O2 -Wall -Werror -c src/main.c -o build/main.o
+cc -O2 -Wall -Werror -c src/stats.c -o build/stats.o
+src/stats.c: In function 'format_region':
+src/stats.c:42:18: error: implicit declaration of function 'strlen' [-Werror=implicit-function-declaration]
+   42 |     size_t len = strlen(name);
+      |                  ^~~~~~
+src/stats.c:3:1: note: include '<string.h>' or provide a declaration of 'strlen'
+    2 | #include <stdlib.h>
+  +++ |+#include <string.h>
+    3 |
+make: *** [Makefile:14: build/stats.o] Error 1
+simon@zenith:~/src/bamstats$ 

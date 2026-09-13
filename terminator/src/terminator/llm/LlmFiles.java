@@ -40,12 +40,21 @@ public final class LlmFiles {
     }
 
     public static Loaded load() {
+        return load(List.of());
+    }
+
+    /**
+     * Loads the files, with templates in extraTemplateDirectories taking precedence over the user's and the
+     * bundled ones (for trying out prompt variants with PromptEval).
+     */
+    public static Loaded load(List<Path> extraTemplateDirectories) {
         ArrayList<String> warnings = new ArrayList<>();
         Path userDirectory = userDirectory();
         createStarterFilesIfMissing(userDirectory, warnings);
         ArrayList<Path> templateDirectories = new ArrayList<>();
         bundledPromptsDirectory().ifPresentOrElse(templateDirectories::add, () -> warnings.add("Couldn't find Terminator's bundled prompt templates (org.jessies.projectRoot isn't set)."));
         templateDirectories.add(userDirectory.resolve("prompts"));
+        templateDirectories.addAll(extraTemplateDirectories);
         PromptTemplates templates = PromptTemplates.load(templateDirectories, warnings);
         Redactor redactor = Redactor.withUserPatterns(userDirectory.resolve("redact-patterns.txt"), warnings);
         String userContext = stripComments(readOptionalFile(userDirectory.resolve("context.md"), warnings));

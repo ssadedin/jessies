@@ -164,6 +164,11 @@ cursor line:
     -bash: ./deploy.sh: Permission denied
     deploy@web01:/opt/app$ 
 
+To tune the classifier, add `--classify-only`: only the classification pass runs, so a run takes a
+minute or two rather than many. `--templates DIR` adds a directory of templates that override the bundled
+and user ones, so you can compare variants of a prompt (for example several versions of `classify.md`)
+without touching your own files.
+
 `expect-command` is `yes`, `no` or `any`; `expect-insertable` checks whether a request's position was
 verified (so Tab could replace it); `expect-mentions` lists words, any one of which the answer must contain.
 Add screens from your own work to see how a model copes with what you actually do.

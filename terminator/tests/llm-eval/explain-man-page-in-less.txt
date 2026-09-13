@@ -1,0 +1,22 @@
+expect-scenario: explain
+expect-command: no
+expect-mentions: --delete, delete, extraneous
+alternate-buffer: true
+title: man rsync
+---
+RSYNC(1)                         User Commands                        RSYNC(1)
+
+       --delete
+              This tells rsync to delete extraneous files from the receiving
+              side (ones that aren't on the sending side), but only for the
+              directories that are being synchronized.  You must have asked
+              rsync to send the whole directory (e.g. "dir" or "dir/") without
+              using a wildcard for the directory's contents (e.g. "dir/*")
+              since the wildcard is expanded by the shell and rsync thus gets
+              a request to transfer individual files, not the files' parent
+              directory.
+
+              This option can be dangerous if used incorrectly! It is a very
+              good idea to first try a run using the --dry-run (-n) option to
+              see what files are going to be deleted.
+ Manual page rsync(1) line 912 (press h for help or q to quit)

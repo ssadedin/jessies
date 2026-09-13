@@ -1,0 +1,18 @@
+expect-scenario: log-error
+expect-mentions: database, postgres, db, connection
+title: simon@zenith: ~/k8s
+---
+simon@zenith:~/k8s$ kubectl -n tracker logs deploy/tracker-api --tail=12
+[2026-09-12 10:21:07 +0000] [1] [INFO] Starting gunicorn 22.0.0
+[2026-09-12 10:21:07 +0000] [1] [INFO] Listening at: http://0.0.0.0:8000 (1)
+[2026-09-12 10:21:08 +0000] [7] [ERROR] Exception in worker process
+Traceback (most recent call last):
+  File "/app/tracker/db.py", line 19, in connect
+    return psycopg.connect(settings.DATABASE_URL, connect_timeout=5)
+  File "/usr/local/lib/python3.12/site-packages/psycopg/connection.py", line 119, in connect
+    raise last_ex.with_traceback(None)
+psycopg.OperationalError: connection failed: connection to server at "tracker-db.tracker.svc.cluster.local" (10.96.44.12), port 5432 failed: Connection refused
+        Is the server running on that host and accepting TCP/IP connections?
+[2026-09-12 10:21:08 +0000] [7] [INFO] Worker exiting (pid: 7)
+[2026-09-12 10:21:08 +0000] [1] [ERROR] Shutting down: Master
+simon@zenith:~/k8s$ 
