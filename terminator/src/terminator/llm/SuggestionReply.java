@@ -5,14 +5,17 @@ import java.util.regex.*;
 import org.jessies.test.*;
 
 /**
- * A model's reply, interpreted using the output convention in section 6.2 of the plan: a reply whose
- * first line is "COMMAND: <command>" is a command suggestion; anything else is plain text.
+ * A model's reply, interpreted using the output convention in section 6.2 of the plan: a line of the form
+ * "COMMAND: <command>" marks a command the user could run.
  *
- * @param command the suggested command, if the reply is one
- * @param explanation any text after the command line (models don't always stop where they're told to),
- *        or the whole reply if it isn't a command
+ * The prompts ask for the COMMAND line first, but local models often explain first, or give several steps,
+ * so the first COMMAND line anywhere in the reply is the suggested command (the one Tab inserts and Copy
+ * copies). The reply is shown in its original order with the "COMMAND:" labels removed.
+ *
+ * @param command the suggested command, if the reply contains one
+ * @param text the reply as it should be shown, without "COMMAND:" labels
  */
-public record SuggestionReply(Optional<String> command, String explanation) {
+public record SuggestionReply(Optional<String> command, String text) {
     private static final Pattern COMMAND_LINE = Pattern.compile("(?i)^\\s*command:\\s*(.*?)\\s*$");
     private static final Pattern FENCED = Pattern.compile("^```[\\w-]*\\n(.*)\\n```$", Pattern.DOTALL);
 
@@ -23,30 +26,35 @@ public record SuggestionReply(Optional<String> command, String explanation) {
         if (fenced.matches()) {
             text = fenced.group(1).strip();
         }
-        int newline = text.indexOf('\n');
-        String firstLine = (newline == -1) ? text : text.substring(0, newline);
-        Matcher matcher = COMMAND_LINE.matcher(firstLine);
-        if (matcher.matches()) {
-            String command = stripInlineCode(matcher.group(1));
-            if (!command.isEmpty()) {
-                return new SuggestionReply(Optional.of(command), (newline == -1) ? "" : text.substring(newline + 1).strip());
+        Optional<String> command = Optional.empty();
+        ArrayList<String> shownLines = new ArrayList<>();
+        for (String line : text.split("\n", -1)) {
+            Matcher matcher = COMMAND_LINE.matcher(line);
+            String lineCommand = matcher.matches() ? stripInlineCode(matcher.group(1)) : "";
+            if (lineCommand.isEmpty()) {
+                shownLines.add(line);
+                continue;
             }
+            if (command.isEmpty()) {
+                command = Optional.of(lineCommand);
+            }
+            shownLines.add(lineCommand);
         }
-        return new SuggestionReply(Optional.empty(), text);
+        return new SuggestionReply(command, String.join("\n", shownLines).strip());
     }
 
     /**
-     * Returns what to show the user: the command on its own line, followed by any explanation.
+     * Returns what to show the user.
      */
     public String displayText() {
-        return command.map(c -> explanation.isEmpty() ? c : c + "\n\n" + explanation).orElse(explanation);
+        return text;
     }
 
     /**
      * Returns what Copy should copy: just the command if there is one, since that's what the user will run.
      */
     public String copyText() {
-        return command.orElse(explanation);
+        return command.orElse(text);
     }
 
     private static String stripInlineCode(String command) {
@@ -69,17 +77,29 @@ public record SuggestionReply(Optional<String> command, String explanation) {
 
         SuggestionReply withExplanation = parse("COMMAND: make -f build/Makefile\r\n\r\nThere's no Makefile here.");
         Assert.equals(withExplanation.command(), Optional.of("make -f build/Makefile"));
-        Assert.equals(withExplanation.explanation(), "There's no Makefile here.");
         Assert.equals(withExplanation.copyText(), "make -f build/Makefile");
         Assert.equals(withExplanation.displayText(), "make -f build/Makefile\n\nThere's no Makefile here.");
+    }
+
+    @Test private static void testCommandNotFirst() {
+        // gemma4:e2b, command-error-python-module: explanation first.
+        SuggestionReply last = parse("The script failed because the pandas module is missing from the active conda environment.\nYou need to install pandas into the qc environment.\nCOMMAND: conda install pandas");
+        Assert.equals(last.command(), Optional.of("conda install pandas"));
+        Assert.equals(last.displayText(), "The script failed because the pandas module is missing from the active conda environment.\nYou need to install pandas into the qc environment.\nconda install pandas");
+
+        // qwen3.8, command-error-git-push: several steps. The first command is the one to insert.
+        SuggestionReply steps = parse("Someone else pushed new commits to the remote `main`.\n\nCOMMAND: git pull --rebase\n\nThen push your commit on top:\n\nCOMMAND: git push\n");
+        Assert.equals(steps.command(), Optional.of("git pull --rebase"));
+        Assert.equals(steps.displayText(), "Someone else pushed new commits to the remote `main`.\n\ngit pull --rebase\n\nThen push your commit on top:\n\ngit push");
+        Assert.equals(steps.copyText(), "git pull --rebase");
     }
 
     @Test private static void testPlainText() {
         SuggestionReply reply = parse("There's no Makefile here.\nTry:\nmake -f build/Makefile\n");
         Assert.equals(reply.command(), Optional.empty());
         Assert.equals(reply.copyText(), "There's no Makefile here.\nTry:\nmake -f build/Makefile");
-        // A COMMAND: line that isn't first doesn't make it a command reply, and neither does an empty one.
-        Assert.equals(parse("Here you go:\nCOMMAND: ls").command(), Optional.empty());
+        // "COMMAND:" has to start the line, and an empty one isn't a command.
+        Assert.equals(parse("Prefix every line with COMMAND: when it's a command").command(), Optional.empty());
         Assert.equals(parse("COMMAND:").command(), Optional.empty());
     }
 }

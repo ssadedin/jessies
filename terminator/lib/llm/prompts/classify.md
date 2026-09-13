@@ -15,6 +15,7 @@ The cursor line on its own:
 ## How to decide
 
 - Choose "explicit-request" only if the cursor line contains a question or instruction that the user typed, usually after a comment marker such as #, --, // or ', or sometimes as plain words. A prompt on its own, or a command they're typing, isn't a request.
+- If the cursor line does contain a typed question or instruction, choose "explicit-request" even if an error is also visible: answer what they asked.
 - Choose "command-error" if a command run at the prompt has just failed or printed an error.
 - Choose "log-error" if an error, warning or stack trace is visible in output or a file being viewed, rather than coming from a command that just failed.
 - If none of these clearly fits, or you aren't sure, choose "explain".

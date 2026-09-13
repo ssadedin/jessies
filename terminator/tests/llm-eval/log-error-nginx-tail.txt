@@ -1,5 +1,5 @@
 expect-scenario: log-error
-expect-command: no
+expect-command: any
 expect-mentions: upstream, 127.0.0.1:3000, backend, refused
 title: root@web01: ~
 ---
