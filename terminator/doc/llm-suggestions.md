@@ -134,7 +134,9 @@ A template is a Markdown file with optional front matter:
 - Replies are expected to follow the convention in `_output-format.md`: a first line of
   `COMMAND: <command>` for a command (which Tab can insert), otherwise plain text.
 - `classify.md` is the classifier's prompt. It must ask for the JSON object that Terminator reads:
-  `{"scenario", "request", "request_span", "comment_marker", "confidence"}`. `explain.md` is used whenever
+  `{"request", "scenario", "request_span", "comment_marker", "confidence"}`. Asking for `request` (a
+  description of what's happening) before `scenario` matters: small models classify much more reliably
+  when they describe the situation before choosing a label. `explain.md` is used whenever
   the classifier's reply can't be used, so keep a template with that name. `general.md` is used when the
   classifier is skipped.
 

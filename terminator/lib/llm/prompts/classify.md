@@ -22,6 +22,6 @@ The cursor line on its own:
 
 ## Reply
 
-Reply with a JSON object with exactly these fields:
+Reply with a JSON object with exactly these fields, in this order. Fill in "request" first, describing what's happening in the terminal and what the user needs, then choose the "scenario" that fits that description.
 
-{"scenario": "<one of the kinds of help above>", "request": "<what the user needs, in one sentence>", "request_span": "<for explicit-request only: the request copied exactly from the cursor line, including its comment marker; otherwise empty>", "comment_marker": "<for explicit-request only: the comment marker before the request, if any; otherwise empty>", "confidence": <a number from 0 to 1>}
+{"request": "<what's happening and what the user needs, in one sentence>", "scenario": "<one of the kinds of help above>", "request_span": "<for explicit-request only: the request copied exactly from the cursor line, including its comment marker; otherwise empty>", "comment_marker": "<for explicit-request only: the comment marker before the request, if any; otherwise empty>", "confidence": <a number from 0 to 1>}
