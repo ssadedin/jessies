@@ -1,5 +1,5 @@
 expect-scenario: log-error
-expect-command: no
+expect-command: any
 expect-mentions: NullPointerException, null
 alternate-buffer: true
 title: less /var/log/sampletracker/app.log

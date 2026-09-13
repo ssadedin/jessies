@@ -178,7 +178,9 @@ Add screens from your own work to see how a model copes with what you actually d
 - **HTTP 404 mentioning the model**: the model name doesn't match your server's (for Ollama, see
   `ollama list`).
 - **Slow**: use a smaller classifier model, skip the classification pass, or lower the context budget.
-  Reasoning ("thinking") models are much slower to answer.
+  Reasoning ("thinking") models are much slower to answer. The classifier's job is simple, so a small fast
+  model does it well: in testing, gemma4:e2b chose the right scenario for all ten fixtures that needed one
+  in 2 to 4 seconds each, while qwen3.8 took 15 to 57 seconds. A larger model can still write the answers.
 - **Poor answers**: try Preview Request to check what the model is given, add to `context.md`, try another
   model, or adjust the templates and check with `PromptEval`.
 - **Anything else**: turn on "Log LLM requests and responses" and look at `~/.terminator/llm/debug.log`.

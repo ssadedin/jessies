@@ -745,6 +745,34 @@ against a fake classifier and answer server:
   adjust the templates from its report.
 - 72 unit tests pass.
 
+*First tuning run (2026-09-13, on the user's Mac with Ollama):*
+
+| Model | Passed | Classify | Answer |
+|---|---|---|---|
+| gemma4:e2b | 12/12 | 2–4 s (27 s cold) | 4–14 s |
+| gemma4:e4b | 10/12 | 2–8 s | 2–19 s |
+| qwen3.8 | 11/12 | 15–57 s | 15–64 s |
+
+The classifier chose correctly in 29 of 30 cases. qwen3.8 wrote the best
+answers but was far too slow for classification. Changes as a result:
+- **`COMMAND:` lines anywhere** (`SuggestionReply`): models often explain
+  first or give several steps, so the first `COMMAND:` line anywhere is the
+  command, and the reply is shown in order without the labels. This alone
+  turned 4 recorded answers into insertable commands.
+- **`_output-format.md`**: the COMMAND line must come first, be the only
+  one, and fit on one line (gemma4:e4b gave unlabelled multi-line SQL).
+- **`explain.md`**: no longer a checklist, which e2b was echoing back
+  ("Configuration file: No configuration files are visible"). Only what's
+  there is covered, diffs must mention removed error handling, timeouts and
+  retries (e2b called such a diff "simpler"), and the limit is about 12
+  lines.
+- **`classify.md`**: a typed question beats a visible error (e4b chose
+  `command-error` for "which process is using port 8080").
+- **Fixtures**: the `log-error` fixtures accept a command reply, because
+  leading with a diagnostic command such as `ss -tlnp | grep :3000` is useful.
+- **Recommendation**: a small classifier model, such as gemma4:e2b, alongside
+  a larger answer model.
+
 ## 11. Future work
 
 - **Session memory:** background summaries of terminal history per pane,
