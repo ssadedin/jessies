@@ -792,6 +792,33 @@ command on line 2) passes with the fix, so the real score is 11/12.
 - `tuning.sh` (local, uncommitted) now refuses to run on a build older than
   its source.
 
+*Third tuning run (2026-09-13):* with the parser fix built in, qwen3.8 and
+gemma4:e4b scored 10/12 each. Both failures came from the shared e2b
+classifier and were identical in both runs: `git push` and the nginx log
+were both labelled `explain`, although its own `request` text described the
+failure correctly. Each rule added to `classify.md` had moved small-model
+accuracy around rather than improving it. Changes as a result:
+- `PromptEval --classify-only` and `--templates DIR`, plus 6 more
+  fixtures (18 in total), for quick side-by-side comparisons of classifier
+  prompts.
+- Four variants compared with gemma4:e2b:
+
+  | Variant | Passed |
+  |---|---|
+  | run-1 prompt | 17/18 |
+  | run-1 prompt, describe first | 16/18 |
+  | committed prompt | 14/18 |
+  | **committed prompt, describe first** | **18/18** |
+
+  "Describe first" puts `request` before `scenario` in the JSON and asks
+  the model to describe what's happening before choosing a label. Only the
+  describe-first variants stopped reading the man page's `(press h for help
+  or q to quit)` status line as a typed request. **Adopted** as the bundled
+  `classify.md`.
+- Caveat: that's one classifier model and one run at temperature 0. Worth
+  confirming with a second classifier, such as gemma4:e4b, and with full
+  runs.
+
 ## 11. Future work
 
 - **Session memory:** background summaries of terminal history per pane,
