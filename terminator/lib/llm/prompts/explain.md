@@ -11,7 +11,7 @@ status: Explaining
 
 ## Task
 
-The user wants to understand what's in their terminal. Focusing on the most recent part, say in one line what it is, then explain what matters about it. Only talk about what's actually there.
+The user wants to understand what's in their terminal. Focusing on the most recent part, say in one line what it is, then explain what matters about it. Only talk about what's actually there, and talk about the content itself: don't describe the terminal, the prompt, the cursor or the editor.
 
 Depending on what it is, that might mean:
 what source code does and how, and anything that looks like a bug;

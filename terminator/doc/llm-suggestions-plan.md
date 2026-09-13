@@ -773,6 +773,25 @@ answers but was far too slow for classification. Changes as a result:
 - **Recommendation**: a small classifier model, such as gemma4:e2b, alongside
   a larger answer model.
 
+*Second tuning run (2026-09-13):* qwen3.8 11/12 and gemma4:e4b 10/12, both
+with gemma4:e2b as the classifier. That run used the new prompts but a build
+from before the `SuggestionReply` fix. e4b's only formatting failure (the
+command on line 2) passes with the fix, so the real score is 11/12.
+- **Better:** every qwen3.8 command reply now puts the command first. The
+  checklist echoing is gone. Both models flag the removed timeout and
+  `raise_for_status()` in the diff.
+- **Classifier regression:** e2b now chose `explain` for the nginx error log
+  shown with `tail` in both runs (it chose `log-error` in the first run). The
+  explain answers were still useful. `classify.md` now says errors in logs
+  shown with tail, cat, less, grep or journalctl count as `log-error`.
+- **e4b describes the terminal** ("The cursor's position at the end
+  means..."). `explain.md` now asks for the content, not the terminal.
+- **Latency:** the e2b classifier took 6–11 s alongside qwen3.8, compared
+  with 2–4 s alongside e4b, probably because both models were loaded. qwen3.8
+  answers took 17–84 s and e4b's 1–16 s.
+- `tuning.sh` (local, uncommitted) now refuses to run on a build older than
+  its source.
+
 ## 11. Future work
 
 - **Session memory:** background summaries of terminal history per pane,
