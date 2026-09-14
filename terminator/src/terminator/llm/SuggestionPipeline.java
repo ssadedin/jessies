@@ -111,7 +111,8 @@ public final class SuggestionPipeline {
         warnings.addAll(choice.notes());
 
         String userContext = files.userContext().isEmpty() ? "(Nothing provided.)" : files.userContext();
-        TerminalSnapshot trimmed = snapshot.withBudget(Math.max(settings.contextChars() - files.userContext().length(), Math.min(MINIMUM_SCREEN_BUDGET, settings.contextChars())));
+        int contextLength = files.userContext().length() + snapshot.workingContext().length();
+        TerminalSnapshot trimmed = snapshot.withBudget(Math.max(settings.contextChars() - contextLength, Math.min(MINIMUM_SCREEN_BUDGET, settings.contextChars())));
 
         Redactor redactor = settings.redactSecrets() ? files.redactor() : null;
         UnaryOperator<String> redact = text -> (redactor == null) ? text : redactor.redact(text).text();
@@ -127,6 +128,9 @@ public final class SuggestionPipeline {
         variables.put("request", choice.requestText().isBlank() ? "(not stated)" : redact.apply(choice.requestText()));
         variables.put("comment_marker", choice.commentMarker());
         variables.put("user_context", userContext);
+        // Blank unless set, so templates can leave out the whole section with {{#working_context}}.
+        variables.put("working_context", redact.apply(snapshot.workingContext()));
+        variables.put("selection_only", snapshot.selectionOnly() ? "yes" : "");
         variables.put("scenario", choice.templateName());
         variables.putAll(extraVariables);
 
@@ -170,6 +174,21 @@ public final class SuggestionPipeline {
 
         // Redaction can be turned off.
         Assert.equals(prepare(snapshot, testSettings(false, false), files, choice).redactionCount(), 0);
+    }
+
+    @Test private static void testSelectionAndWorkingContext() {
+        PromptTemplates templates = PromptTemplates.fromSources(Map.of("general", "{{#working_context}}Working on: {{working_context}}\n{{/working_context}}---8<---\n{{#selection_only}}Selected: {{/selection_only}}{{screen}}"));
+        LlmFiles.Loaded files = new LlmFiles.Loaded(templates, Redactor.withBuiltInPatterns(), "", List.of());
+        TerminalSnapshot whole = TerminalSnapshot.fromLines(List.of("$ make", "error: foo", "$ "), "$ ", 2, false, "", 80, 8000);
+        TerminalSnapshot selected = whole.withSelection("error: foo", 8000).withWorkingContext("the token=abc123 build");
+        PreparedPrompt prompt = prepare(selected, testSettings(true, true), files, chooseWithoutClassifier(selected, testSettings(true, true)).get());
+        Assert.equals(prompt.system(), "Working on: the token=[REDACTED] build");
+        Assert.equals(prompt.user(), "Selected: error: foo");
+
+        prompt = prepare(whole, testSettings(true, true), files, chooseWithoutClassifier(whole, testSettings(true, true)).get());
+        Assert.equals(prompt.system(), "");
+        Assert.equals(prompt.user(), "$ make\nerror: foo\n$");
+        Assert.equals(prompt.warnings(), List.of());
     }
 
     @Test private static void testChoosingWithoutClassifier() {

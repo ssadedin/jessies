@@ -9,7 +9,8 @@ import terminator.*;
 
 /**
  * The small panel in the top-right corner of a terminal that shows a suggestion's progress and text.
- * None of its components take keyboard focus, so typing always goes to the terminal. See section 8 of the plan.
+ * None of its components take keyboard focus, so typing always goes to the terminal. It stays open until
+ * the user closes it (see LlmSuggestController), so it can be read while working. See section 8 of the plan.
  */
 public final class SuggestionOverlay extends JPanel {
     private static final int MARGIN = 12;
@@ -20,6 +21,9 @@ public final class SuggestionOverlay extends JPanel {
     private final JTextArea body = new JTextArea();
     private final JScrollPane bodyScrollPane = new JScrollPane(body);
     private final JButton copyButton = new JButton("Copy");
+    private final JButton insertButton = new JButton("Insert");
+    private final JButton closeButton = new JButton("\u00d7");
+    private final JPanel header = new JPanel(new BorderLayout(PADDING, 0));
     private final JLabel hint = new JLabel("Esc to close");
     private String copyText = "";
     private Color background = Color.WHITE;
@@ -44,19 +48,50 @@ public final class SuggestionOverlay extends JPanel {
 
         copyButton.addActionListener(event -> copyToClipboard());
         copyButton.setEnabled(false);
+        insertButton.setVisible(false);
+        insertButton.setToolTipText("Put the command on the command line without running it (Tab)");
+        closeButton.setToolTipText("Close (Esc)");
+        closeButton.setBorderPainted(false);
+        closeButton.setContentAreaFilled(false);
+        closeButton.setMargin(new Insets(0, 0, 0, 0));
 
-        JPanel footer = new JPanel(new BorderLayout());
+        header.setOpaque(false);
+        header.add(status, BorderLayout.CENTER);
+        header.add(closeButton, BorderLayout.EAST);
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+        buttons.setOpaque(false);
+        buttons.add(copyButton);
+        buttons.add(insertButton);
+
+        JPanel footer = new JPanel(new BorderLayout(PADDING, 0));
         footer.setOpaque(false);
-        footer.add(copyButton, BorderLayout.WEST);
+        footer.add(buttons, BorderLayout.WEST);
         footer.add(hint, BorderLayout.EAST);
 
-        add(status, BorderLayout.NORTH);
+        add(header, BorderLayout.NORTH);
         add(bodyScrollPane, BorderLayout.CENTER);
         add(footer, BorderLayout.SOUTH);
 
-        for (Component component : new Component[] { this, status, body, bodyScrollPane, bodyScrollPane.getViewport(), bodyScrollPane.getVerticalScrollBar(), copyButton, hint, footer }) {
+        for (Component component : new Component[] { this, header, status, closeButton, body, bodyScrollPane, bodyScrollPane.getViewport(), bodyScrollPane.getVerticalScrollBar(), copyButton, insertButton, hint, buttons, footer }) {
             component.setFocusable(false);
         }
+    }
+
+    /**
+     * Sets what the close and Insert buttons do.
+     */
+    public void setActions(Runnable close, Runnable insert) {
+        closeButton.addActionListener(event -> close.run());
+        insertButton.addActionListener(event -> insert.run());
+    }
+
+    /**
+     * Shows or hides the Insert button, which is only for a suggested command.
+     */
+    public void setInsertAvailable(boolean available) {
+        insertButton.setVisible(available);
+        relayout();
     }
 
     /**
@@ -68,6 +103,7 @@ public final class SuggestionOverlay extends JPanel {
         copyText = "";
         body.setForeground(foreground());
         copyButton.setEnabled(false);
+        insertButton.setVisible(false);
         setHint("Esc to close");
         setStatus(statusText);
         setVisible(true);
@@ -127,6 +163,7 @@ public final class SuggestionOverlay extends JPanel {
     public void showNotInserted(SuggestionReply reply, String problem) {
         setStatus("Copied instead of inserting");
         setHint("Esc to close");
+        insertButton.setVisible(false);
         body.setText(reply.displayText() + "\n\n(Not inserted because " + problem + ".)");
         relayout();
     }
@@ -166,7 +203,7 @@ public final class SuggestionOverlay extends JPanel {
         body.setSize(textWidth, Short.MAX_VALUE);
         int bodyHeight = body.getPreferredSize().height;
         BorderLayout layout = (BorderLayout) getLayout();
-        int chromeHeight = insets.top + insets.bottom + status.getPreferredSize().height + ((JComponent) layout.getLayoutComponent(BorderLayout.SOUTH)).getPreferredSize().height + 2 * layout.getVgap();
+        int chromeHeight = insets.top + insets.bottom + header.getPreferredSize().height + ((JComponent) layout.getLayoutComponent(BorderLayout.SOUTH)).getPreferredSize().height + 2 * layout.getVgap();
         int maxHeight = Math.max(chromeHeight + 3 * body.getFontMetrics(body.getFont()).getHeight(), parentHeight * 40 / 100);
         int height = Math.min(Math.max(0, parentHeight - 2 * MARGIN), Math.min(maxHeight, chromeHeight + bodyHeight + 2));
 
@@ -212,8 +249,11 @@ public final class SuggestionOverlay extends JPanel {
         body.setFont(font);
         hint.setFont(font);
         copyButton.setFont(font);
+        insertButton.setFont(font);
         status.setFont(font.deriveFont(Font.BOLD));
         status.setForeground(terminalForeground);
+        closeButton.setFont(font.deriveFont(Font.BOLD, size * 1.2f));
+        closeButton.setForeground(terminalForeground);
         hint.setForeground(mix(terminalForeground, terminalBackground, 0.4, 255));
         body.setSelectionColor(borderColor);
     }

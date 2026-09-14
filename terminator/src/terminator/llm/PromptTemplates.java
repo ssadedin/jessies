@@ -9,8 +9,9 @@ import java.util.stream.*;
 import org.jessies.test.*;
 
 /**
- * Prompt templates: Markdown files with optional front matter, {{> partial}} includes and
- * {{variable}} placeholders. See section 6.4 of the plan.
+ * Prompt templates: Markdown files with optional front matter, {{> partial}} includes,
+ * {{variable}} placeholders, and {{#variable}}...{{/variable}} sections, which are only kept when the
+ * variable isn't blank ({{^variable}}...{{/variable}} for the opposite). See section 6.4 of the plan.
  *
  * A template is rendered into a system message and a user message, split at a line containing
  * only "---8<---". Templates with "scenario" front matter are the scenarios pass 1 chooses between.
@@ -20,6 +21,7 @@ public final class PromptTemplates {
     private static final int MAX_PARTIAL_DEPTH = 8;
     private static final Pattern PARTIAL = Pattern.compile("\\{\\{>\\s*([\\w.-]+)\\s*\\}\\}");
     private static final Pattern VARIABLE = Pattern.compile("\\{\\{\\s*([A-Za-z_]\\w*)\\s*\\}\\}");
+    private static final Pattern SECTION = Pattern.compile("\\{\\{([#^])\\s*([A-Za-z_]\\w*)\\s*\\}\\}(.*?)\\{\\{/\\s*\\2\\s*\\}\\}", Pattern.DOTALL);
 
     /**
      * A parsed template file.
@@ -119,17 +121,17 @@ public final class PromptTemplates {
     }
 
     /**
-     * Renders the named template. Partials are expanded first, so they can contain variables;
-     * variable values are inserted as-is and never scanned for placeholders, so terminal text
-     * containing "{{" is safe.
+     * Renders the named template. Partials are expanded first, so they can contain variables and sections;
+     * then sections are kept or dropped; variable values are inserted last, as-is, and never scanned for
+     * placeholders, so terminal text containing "{{" is safe.
      *
      * @throws IllegalArgumentException if the template or a partial doesn't exist, or partials nest too deeply
      */
     public RenderedPrompt render(String name, Map<String, String> variables) {
         Template template = template(name).orElseThrow(() -> new IllegalArgumentException("No prompt template named \"" + name + "\""));
-        String expanded = expandPartials(template.body(), name, 0);
-
         TreeSet<String> unknown = new TreeSet<>();
+        String expanded = renderSections(expandPartials(template.body(), name, 0), variables, unknown);
+
         Matcher matcher = VARIABLE.matcher(expanded);
         StringBuilder result = new StringBuilder();
         while (matcher.find()) {
@@ -148,6 +150,44 @@ public final class PromptTemplates {
             return new RenderedPrompt(text.substring(0, split.start()).strip(), text.substring(split.end()).strip(), unknown);
         }
         return new RenderedPrompt("", text.strip(), unknown);
+    }
+
+    /**
+     * Keeps the contents of {{#name}}...{{/name}} if the variable isn't blank, and of {{^name}}...{{/name}} if it is.
+     * A tag on a line of its own takes its line break with it, so a dropped section doesn't leave a blank line.
+     * Sections for different variables can nest.
+     */
+    private static String renderSections(String text, Map<String, String> variables, Set<String> unknown) {
+        Matcher matcher = SECTION.matcher(text);
+        if (!matcher.find()) {
+            return text;
+        }
+        StringBuilder result = new StringBuilder();
+        int copied = 0;
+        do {
+            String variableName = matcher.group(2);
+            String value = variables.get(variableName);
+            if (value == null) {
+                unknown.add(variableName);
+            }
+            boolean keep = matcher.group(1).equals("#") == (value != null && !value.isBlank());
+            String body = matcher.group(3);
+            int end = matcher.end();
+            if (body.endsWith("\n") && (end == text.length() || text.charAt(end) == '\n')) {
+                end = Math.min(end + 1, text.length());
+            }
+            if (body.startsWith("\n") && (matcher.start() == 0 || text.charAt(matcher.start() - 1) == '\n')) {
+                body = body.substring(1);
+            }
+            result.append(text, copied, matcher.start());
+            if (keep) {
+                result.append(body);
+            }
+            copied = end;
+        } while (copied < text.length() && matcher.find(copied));
+        result.append(text, copied, text.length());
+        // A kept section's contents may contain sections of their own.
+        return renderSections(result.toString(), variables, unknown);
     }
 
     private String expandPartials(String text, String includedFrom, int depth) {
@@ -195,6 +235,19 @@ public final class PromptTemplates {
 
         // Without a split, everything is the user message.
         Assert.equals(fromSources(Map.of("t", "Just {{x}}")).render("t", Map.of("x", "this")), new RenderedPrompt("", "Just this", Set.of()));
+    }
+
+    @Test private static void testSections() {
+        PromptTemplates templates = fromSources(Map.of(
+                "t", "Start\n{{#context}}\n\n## Context\n\n{{context}}\n{{/context}}\n---8<---\nThis is {{#selected}}the selection{{/selected}}{{^selected}}the whole terminal{{/selected}}.\n{{#a}}A{{#b}}B{{/b}}{{/a}}\nEnd {{#missing}}x{{/missing}}"));
+        RenderedPrompt with = templates.render("t", Map.of("context", "Fixing {{#a}}the build{{/a}}.", "selected", "yes", "a", "1", "b", "2"));
+        Assert.equals(with.system(), "Start\n\n## Context\n\nFixing {{#a}}the build{{/a}}.");
+        Assert.equals(with.user(), "This is the selection.\nAB\nEnd");
+        Assert.equals(with.unknownVariables(), Set.of("missing"));
+
+        RenderedPrompt without = templates.render("t", Map.of("context", "  ", "selected", "", "a", "1", "b", ""));
+        Assert.equals(without.system(), "Start");
+        Assert.equals(without.user(), "This is the whole terminal.\nA\nEnd");
     }
 
     @Test private static void testRenderErrors() {

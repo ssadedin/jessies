@@ -18,7 +18,8 @@ import terminator.view.*;
 /**
  * Runs LLM suggestions for one terminal pane: snapshot on the event dispatch thread, prompt preparation
  * and the request in the background, and progress in the overlay. At most one request per pane is in
- * flight; starting another, pressing Esc, or typing cancels it. See section 3 of the plan.
+ * flight; starting another, pressing Esc, or closing the overlay cancels it. Typing doesn't, so the
+ * overlay can be read while working. See section 3 of the plan.
  */
 public final class LlmSuggestController {
     /**
@@ -52,6 +53,11 @@ public final class LlmSuggestController {
     private javax.swing.Timer progressTimer;
     private Runnable deliverProgress;
     private boolean swallowEscapeKeyTyped = false;
+    // Whether Tab inserts the suggested command, which stops once the user types into the terminal, so Tab goes back to the shell.
+    private boolean tabMayInsert = false;
+
+    // What the user is working on in this terminal, from Set Working Context. Only kept in memory.
+    private String workingContext = "";
 
     // The finished suggestion being shown, and what's needed to insert it safely.
     private SuggestionReply shownReply;
@@ -60,6 +66,7 @@ public final class LlmSuggestController {
 
     public LlmSuggestController(JTerminalPane pane) {
         this.pane = pane;
+        overlay.setActions(this::dismiss, this::insertShownCommand);
     }
 
     public SuggestionOverlay getOverlay() {
@@ -85,7 +92,8 @@ public final class LlmSuggestController {
         }
         TerminalSnapshot snapshot = captureSnapshot(settings);
         AtomicReference<Optional<RequestDetector.DetectedRequest>> detectedRequest = new AtomicReference<>(Optional.empty());
-        overlay.start("Reading the terminal...", font, settings.overlayFontPercent());
+        tabMayInsert = true;
+        overlay.start(snapshot.selectionOnly() ? "Reading the selection..." : "Reading the terminal...", font, settings.overlayFontPercent());
 
         // Streamed text is batched and delivered to the overlay by a timer, rather than flooding the event queue.
         StringBuilder pendingText = new StringBuilder();
@@ -223,12 +231,16 @@ public final class LlmSuggestController {
             overlay.showError("No suggestion", "The model returned an empty reply.");
         } else {
             SuggestionReply reply = SuggestionReply.parse(overlay.getText());
-            overlay.showReply(reply.command().isPresent() ? "Suggested command" : "Suggestion", reply);
+            String title = reply.command().isPresent() ? "Suggested command" : "Suggestion";
+            overlay.showReply(snapshot.selectionOnly() ? title + " for the selection" : title, reply);
             if (reply.command().isPresent()) {
                 shownReply = reply;
                 shownSnapshot = snapshot;
                 shownRequest = request;
-                overlay.setHint("Tab to insert \u00b7 Esc to close");
+                overlay.setInsertAvailable(true);
+                if (tabMayInsert) {
+                    overlay.setHint("Tab to insert \u00b7 Esc to close");
+                }
             }
         }
     }
@@ -262,15 +274,16 @@ public final class LlmSuggestController {
 
     /**
      * Called first by the pane's keyPressed. Returns true if the event has been dealt with.
-     * Esc closes the overlay; other keys (apart from modifiers and menu shortcuts) close it and then
-     * carry on to the terminal as usual.
+     * Esc closes the overlay, and Tab inserts a suggested command until the user types something else.
+     * Other keys carry on to the terminal as usual, leaving the overlay and any request in flight alone:
+     * it's easy to press a key without meaning to close it, such as when switching windows or tabs.
      */
     public boolean handleKeyPressed(KeyEvent event) {
         if (!overlay.isVisible()) {
             return false;
         }
         int keyCode = event.getKeyCode();
-        if (keyCode == KeyEvent.VK_TAB && (event.getModifiersEx() & MODIFIER_MASK) == 0 && shownReply != null) {
+        if (keyCode == KeyEvent.VK_TAB && (event.getModifiersEx() & MODIFIER_MASK) == 0 && shownReply != null && tabMayInsert) {
             insertShownCommand();
             event.consume();
             return true;
@@ -283,8 +296,10 @@ public final class LlmSuggestController {
             return true;
         }
         boolean isModifier = keyCode == KeyEvent.VK_SHIFT || keyCode == KeyEvent.VK_CONTROL || keyCode == KeyEvent.VK_META || keyCode == KeyEvent.VK_ALT || keyCode == KeyEvent.VK_ALT_GRAPH;
-        if (!isModifier && !TerminatorMenuBar.isKeyboardEquivalent(event) && !isSuggestKeyStroke(event)) {
-            dismiss();
+        if (!isModifier && !TerminatorMenuBar.isKeyboardEquivalent(event) && !isSuggestKeyStroke(event) && tabMayInsert) {
+            // From now on Tab is for the shell (completion, say), and the Insert button inserts the command.
+            tabMayInsert = false;
+            overlay.setHint("Esc to close");
         }
         return false;
     }
@@ -294,6 +309,9 @@ public final class LlmSuggestController {
      * or copies it and explains why not if that isn't safe. See SuggestionInserter.
      */
     private void insertShownCommand() {
+        if (shownReply == null) {
+            return;
+        }
         TerminalModel model = pane.getTerminalView().getModel();
         Location cursor = model.getCursorPosition();
         String currentLine = cursor.getLineIndex() < model.getLineCount() ? model.getTextLine(cursor.getLineIndex()).getString() : "";
@@ -337,6 +355,24 @@ public final class LlmSuggestController {
     }
 
     /**
+     * Asks what the user is working on in this terminal, which is sent with its suggestions until the terminal is closed.
+     */
+    public void editWorkingContext() {
+        Frame frame = (Frame) SwingUtilities.getAncestorOfClass(Frame.class, pane);
+        PTextArea textArea = new PTextArea(8, 60);
+        textArea.setWrapStyleWord(true);
+        textArea.setText(workingContext);
+        FormBuilder form = new FormBuilder(frame, "Set Working Context");
+        FormPanel formPanel = form.getFormPanel();
+        formPanel.addWideRow(new JLabel("<html>What you're working on in this terminal, such as the task, project or problem.<br>It's sent with this terminal's suggestions until you close it. Leave it empty to stop sending it.</html>"));
+        formPanel.addWideRow(new JScrollPane(textArea));
+        form.getFormDialog().setRememberBounds(false);
+        if (form.show("Set")) {
+            workingContext = textArea.getText().strip();
+        }
+    }
+
+    /**
      * Opens ~/.terminator/llm in the file manager, creating it with starter files first if need be.
      */
     public static void showUserFiles(Component owner) {
@@ -371,7 +407,9 @@ public final class LlmSuggestController {
                 Optional<String> endpointProblem = EndpointGuard.check(settings.endpoint(), settings.allowNonLocalEndpoint());
                 LlmFiles.Loaded files = LlmFiles.load();
                 details = "Enabled: " + (settings.enabled() ? "yes" : "no (nothing will be sent)") + "\n"
-                        + "Endpoint: " + settings.endpoint() + (endpointProblem.isPresent() ? "\n  BLOCKED: " + endpointProblem.get() : "") + "\n";
+                        + "Endpoint: " + settings.endpoint() + (endpointProblem.isPresent() ? "\n  BLOCKED: " + endpointProblem.get() : "") + "\n"
+                        + "Terminal text: " + (snapshot.selectionOnly() ? "only the selection" : "the whole terminal (select text to send only that)") + "\n"
+                        + "Working context: " + (snapshot.workingContext().isEmpty() ? "none (LLM > Set Working Context...)" : "set") + "\n";
                 Optional<SuggestionPipeline.Choice> choice = SuggestionPipeline.chooseWithoutClassifier(snapshot, settings);
                 if (choice.isPresent()) {
                     details += describe(SuggestionPipeline.prepare(snapshot, settings, files, choice.get()));
@@ -417,7 +455,7 @@ public final class LlmSuggestController {
     }
 
     private TerminalSnapshot captureSnapshot(LlmSettings settings) {
-        return TerminalSnapshot.capture(pane.getTerminalView().getModel(), pane.getTerminalName(), settings.contextChars());
+        return TerminalSnapshot.capture(pane.getTerminalView().getModel(), pane.getTerminalName(), pane.getSelectionHighlighter().getTabbedString(), workingContext, settings.contextChars());
     }
 
     private static synchronized OpenAiClient clientFor(LlmSettings settings) {

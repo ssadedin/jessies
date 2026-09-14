@@ -6,6 +6,7 @@ status: Answering
 {{> _system}}
 
 {{> _about-the-user}}
+{{> _working-context}}
 ---8<---
 {{> _terminal}}
 

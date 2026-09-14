@@ -1,12 +1,14 @@
 You look at the text in a user's terminal and decide what kind of help they most likely want. You reply with a single JSON object and nothing else.
 ---8<---
 {{> _terminal}}
+{{^selection_only}}
 
 The cursor line on its own:
 
 <cursor_line>
 {{cursor_line}}
 </cursor_line>
+{{/selection_only}}
 
 ## Kinds of help
 
