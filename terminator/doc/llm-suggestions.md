@@ -57,17 +57,25 @@ appears in the top-right corner of the terminal and the answer streams into it.
 - **Don't ask anything**: just press the shortcut. After a failed command you'll get a diagnosis and a
   fix; with an error in a log you're viewing, an explanation of it; otherwise, an explanation of what's on
   screen, such as what the source code in your editor does or what a diff changes.
+- **Focus on part of the terminal**: select it first. Only the selected text is sent, instead of the whole
+  terminal and its scrollback, so the model concentrates on what you picked. A request typed at the prompt
+  still counts. Clear the selection (click in the terminal) to send everything again.
+- **Say what you're working on**: Edit > LLM > Set Working Context... takes a note, such as "migrating
+  this pipeline from Slurm to AWS Batch", that's sent with every suggestion in that terminal. Each terminal
+  has its own, it's only kept until the terminal is closed, and emptying it stops it being sent. Unlike
+  `context.md` (below), it's redacted like the terminal text.
 
 In the panel:
 
-- **Tab** puts a suggested command on the command line, replacing the request you typed, without running
-  it. If that isn't safe (a full-screen program is running, the line has changed, there's other text on
+- The panel stays open, and any request carries on, while you type, scroll or switch windows or tabs.
+  **Esc** or the **×** button closes it (and cancels a request in flight), and starting another suggestion
+  replaces it.
+- **Tab**, or the **Insert** button, puts a suggested command on the command line, replacing the request you typed, without running
+  it. Once you've typed something else, Tab goes to the shell as usual and only the button inserts. If that isn't safe (a full-screen program is running, the line has changed, there's other text on
   the line, or the terminal is asking for a password) the command is copied to the clipboard instead and
   the panel says why.
 - **Copy**, or the Copy shortcut (Cmd+C on Mac OS, Alt+C elsewhere) when nothing is selected in the terminal, copies just
   the command, or the whole answer if it isn't a command.
-- **Esc** closes the panel and cancels the request. Typing anything else closes it too, and the key goes
-  to the terminal as usual.
 
 ### How the answer is chosen
 
@@ -126,8 +134,13 @@ A template is a Markdown file with optional front matter:
 - `{{name}}` is replaced by a variable: `screen` (the terminal text, redacted), `cursor_line`,
   `screen_kind` (a shell session or a full-screen application), `title` (the terminal title), `os` (the
   local operating system), `request` (what the user asked for or seems to need), `comment_marker`,
-  `user_context` (from `context.md`) and `scenario`. The classifier template also gets `scenarios`.
-  Unknown variables are left as they are and reported by Preview Request.
+  `user_context` (from `context.md`), `working_context` (from Set Working Context, or empty),
+  `selection_only` (`yes` when `screen` is just the selected text, otherwise empty) and `scenario`. The
+  classifier template also gets `scenarios`. Unknown variables are left as they are and reported by
+  Preview Request.
+- `{{#name}}...{{/name}}` is only included when the variable isn't empty, and `{{^name}}...{{/name}}` only
+  when it is. The bundled `_working-context.md` uses this to leave out its section when no working context
+  is set. A tag on a line of its own takes its line break with it.
 - **A template with `scenario:` front matter is a scenario the classifier can choose**, using its
   `description`, so you can add your own, for example one for Kubernetes output or for your lab's pipeline
   logs. Make the description specific. `status` is what the panel shows while answering.

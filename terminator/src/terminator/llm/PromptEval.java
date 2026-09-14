@@ -16,7 +16,8 @@ import org.jessies.test.*;
  * Each fixture is a text file: "key: value" header lines, a line containing only "---", then the terminal
  * text. The last line is the cursor line, with the cursor at its end. Header keys (all optional):
  * expect-scenario, expect-command (yes, no or any), expect-insertable (yes or no), expect-mentions
- * (comma-separated alternatives, any of which counts, case-insensitive), alternate-buffer (true or false), title.
+ * (comma-separated alternatives, any of which counts, case-insensitive), alternate-buffer (true or false), title,
+ * working-context (as set with LLM > Set Working Context...).
  * 
  * With --classify-only, only the classification pass runs and only expect-scenario and expect-insertable are
  * checked, which makes tuning the classifier prompt much quicker. --templates DIR adds a directory of templates
@@ -27,7 +28,7 @@ public final class PromptEval {
         TerminalSnapshot snapshot(int characterBudget) {
             String cursorLine = lines.isEmpty() ? "" : lines.get(lines.size() - 1);
             int width = lines.stream().mapToInt(String::length).max().orElse(80);
-            return TerminalSnapshot.fromLines(lines, cursorLine, cursorLine.length(), Boolean.parseBoolean(header.getOrDefault("alternate-buffer", "false")), header.getOrDefault("title", ""), Math.max(80, width), characterBudget);
+            return TerminalSnapshot.fromLines(lines, cursorLine, cursorLine.length(), Boolean.parseBoolean(header.getOrDefault("alternate-buffer", "false")), header.getOrDefault("title", ""), Math.max(80, width), characterBudget).withWorkingContext(header.getOrDefault("working-context", ""));
         }
     }
 

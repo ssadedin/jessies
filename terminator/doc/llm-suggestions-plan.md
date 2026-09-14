@@ -427,6 +427,9 @@ budget before the screen does.
   toward the foreground, at 95% opacity; the border is the selection colour.
 - Contents: a header line (scenario and status/spinner), a body (read-only
   `JTextArea` with wrapping, streamed into), and a footer (`Copy` · `Esc to close`).
+  Revised after real use: the header has a × close button and the footer an `Insert`
+  button for commands. The overlay stays open until Esc, ×, Insert or a new suggestion;
+  typing no longer closes it or cancels the request (see the decisions log).
 - Code fences in the reply are shown as-is. Markdown rendering is out of
   scope for v1.
 - Focus stays on the terminal. The overlay never takes keyboard focus. Key
@@ -845,6 +848,7 @@ accuracy around rather than improving it. Changes as a result:
 | 2026-09-13 | Phase 0a done: **staying on JDK 17** after the Linux and Mac smoke tests. |
 | 2026-09-13 | Gson 2.14.0. Overlay font size is a percentage. The Edit → LLM menu arrives with its actions in Phase 2. |
 | 2026-09-13 | Phase 4: when it's unclear what the user wants, **explain what's in the terminal** (code, diffs, config, output) rather than guessing. `explain` is the classifier's fallback, and `general` explains too. |
+| 2026-09-14 | After real use: **the overlay stays open** while typing (it was too easy to lose a request or answer with a stray key press); only Esc, ×, Insert or a new suggestion close it, and Tab stops inserting once the user types. **A selection replaces the terminal text** in the request. **Per-terminal working context** (Edit → LLM → Set Working Context..., in memory only) goes in its own template section, which is left out when empty using new `{{#name}}` sections. The classifier template doesn't include it yet, to keep its tuning. |
 | 2026-09-13 | Phase 3 redesigned after trying Phase 2: **no automatic insertion**. Tab inserts a shown command (without a `#` prefix, never run); if that isn't safe it's copied instead. Copy and the Copy shortcut copy just the command. |
 
 ## 13. Open questions

@@ -8,19 +8,23 @@ import terminator.model.*;
  * An immutable copy of the terminal text an LLM request needs, so the request can be
  * processed off the event dispatch thread while the terminal carries on changing.
  *
- * @param lines the context lines, oldest first, cleaned up and within the character budget
+ * @param lines the context lines, oldest first, cleaned up and within the character budget: the whole terminal, or just the selection
  * @param cursorLine the full text of the line the cursor is on
  * @param cursorColumn the cursor's column on that line (may be beyond the end of the text)
  * @param alternateBuffer whether a full-screen application (vim, less, top) is using the alternate buffer
  * @param title the terminal's title, often "user@host: cwd" when set by the remote shell
  * @param width the terminal width in columns
+ * @param selectionOnly whether lines are just the text the user selected, rather than the terminal's contents
+ * @param workingContext what the user has said they're working on in this tab ("" if nothing)
  */
-public record TerminalSnapshot(List<String> lines, String cursorLine, int cursorColumn, boolean alternateBuffer, String title, int width) {
+public record TerminalSnapshot(List<String> lines, String cursorLine, int cursorColumn, boolean alternateBuffer, String title, int width, boolean selectionOnly, String workingContext) {
     /**
      * Captures a snapshot of the given model. Must be called on the event dispatch thread,
      * which is where the model is modified.
+     *
+     * @param selectedText the text selected in the terminal, which is used instead of its contents if it isn't blank
      */
-    public static TerminalSnapshot capture(TerminalModel model, String title, int characterBudget) {
+    public static TerminalSnapshot capture(TerminalModel model, String title, String selectedText, String workingContext, int characterBudget) {
         if (!java.awt.EventQueue.isDispatchThread()) {
             throw new IllegalStateException("TerminalSnapshot.capture must be called on the event dispatch thread");
         }
@@ -35,7 +39,11 @@ public record TerminalSnapshot(List<String> lines, String cursorLine, int cursor
         Location cursor = model.getCursorPosition();
         int cursorLineIndex = cursor.getLineIndex() - firstLine;
         String cursorLine = (cursorLineIndex >= 0 && cursorLineIndex < rawLines.size()) ? rawLines.get(cursorLineIndex) : "";
-        return fromLines(rawLines, cursorLine, cursor.getCharOffset(), alternateBuffer, title, model.getWidth(), characterBudget);
+        TerminalSnapshot snapshot = fromLines(rawLines, cursorLine, cursor.getCharOffset(), alternateBuffer, title, model.getWidth(), characterBudget);
+        if (!selectedText.isBlank()) {
+            snapshot = snapshot.withSelection(selectedText, characterBudget);
+        }
+        return snapshot.withWorkingContext(workingContext);
     }
 
     /**
@@ -46,7 +54,20 @@ public record TerminalSnapshot(List<String> lines, String cursorLine, int cursor
      */
     static TerminalSnapshot fromLines(List<String> rawLines, String cursorLine, int cursorColumn, boolean alternateBuffer, String title, int width, int characterBudget) {
         List<String> cleaned = collapseBlankLines(dropTrailingBlankLines(stripTrailingWhitespace(rawLines)));
-        return new TerminalSnapshot(keepMostRecent(cleaned, characterBudget), cursorLine, cursorColumn, alternateBuffer, Objects.requireNonNullElse(title, ""), width);
+        return new TerminalSnapshot(keepMostRecent(cleaned, characterBudget), cursorLine, cursorColumn, alternateBuffer, Objects.requireNonNullElse(title, ""), width, false, "");
+    }
+
+    /**
+     * Returns a copy of this snapshot whose lines are just the selected text, cleaned up and within the budget in the same way.
+     * The cursor line is kept, so a request typed there is still found.
+     */
+    public TerminalSnapshot withSelection(String selectedText, int characterBudget) {
+        List<String> cleaned = collapseBlankLines(dropTrailingBlankLines(stripTrailingWhitespace(Arrays.asList(selectedText.split("\n", -1)))));
+        return new TerminalSnapshot(keepMostRecent(cleaned, characterBudget), cursorLine, cursorColumn, alternateBuffer, title, width, true, workingContext);
+    }
+
+    public TerminalSnapshot withWorkingContext(String newWorkingContext) {
+        return new TerminalSnapshot(lines, cursorLine, cursorColumn, alternateBuffer, title, width, selectionOnly, Objects.requireNonNullElse(newWorkingContext, "").strip());
     }
     
     /**
@@ -54,7 +75,7 @@ public record TerminalSnapshot(List<String> lines, String cursorLine, int cursor
      * something else (such as the user's context) needs part of the budget.
      */
     public TerminalSnapshot withBudget(int characterBudget) {
-        return new TerminalSnapshot(keepMostRecent(lines, characterBudget), cursorLine, cursorColumn, alternateBuffer, title, width);
+        return new TerminalSnapshot(keepMostRecent(lines, characterBudget), cursorLine, cursorColumn, alternateBuffer, title, width, selectionOnly, workingContext);
     }
     
     private static List<String> keepMostRecent(List<String> cleaned, int characterBudget) {
@@ -129,6 +150,17 @@ public record TerminalSnapshot(List<String> lines, String cursorLine, int cursor
         Assert.equals(snapshot.withBudget(10).title(), "t");
     }
     
+    @Test private static void testSelection() {
+        TerminalSnapshot snapshot = fromLines(List.of("$ make", "error: foo", "$ # why"), "$ # why", 7, false, "t", 80, 100).withWorkingContext("  Fixing the build\n");
+        TerminalSnapshot selected = snapshot.withSelection("error: foo  \n\n", 100);
+        Assert.equals(selected.lines(), List.of("error: foo"));
+        Assert.equals(selected.selectionOnly(), true);
+        Assert.equals(selected.cursorLine(), "$ # why");
+        Assert.equals(selected.workingContext(), "Fixing the build");
+        Assert.equals(selected.withBudget(5).selectionOnly(), true);
+        Assert.equals(snapshot.selectionOnly(), false);
+    }
+
     @Test private static void testBudgetSmallerThanOneLine() {
         TerminalSnapshot snapshot = fromLines(List.of("0123456789"), "", 0, false, "", 80, 5);
         Assert.equals(snapshot.lines(), List.of("6789"));
