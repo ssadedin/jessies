@@ -565,45 +565,7 @@ public abstract class Preferences extends PreferenceGetter {
         }
         
         public void addRow(final FormPanel formPanel, final String key, final String description) {
-            final Color originalColor = getColor(key);
-            final ColorSwatchIcon icon = new ColorSwatchIcon(originalColor, new Dimension(60, 20));
-            final JButton button = new JButton(icon);
-            button.addActionListener(new ActionListener() {
-                public void actionPerformed(ActionEvent e) {
-                    // JColorChooser.showDialog looks terrible, and doesn't let us dynamically respond to the user's choice.
-                    final JColorChooser colorChooser = new JColorChooser(getColor(key));
-                    // No platform uses anything like Swing's hideous preview panel...
-                    colorChooser.setPreviewPanel(new JPanel());
-                    // ...and we want to provide a live preview ourselves.
-                    colorChooser.getSelectionModel().addChangeListener(new ChangeListener() {
-                        public void stateChanged(ChangeEvent e) {
-                            setColor(colorChooser.getColor());
-                        }
-                    });
-                    // Use FormBuilder to provide a decent dialog.
-                    final Frame parent = (Frame) SwingUtilities.getAncestorOfClass(Frame.class, formPanel);
-                    final String title = description;
-                    final FormBuilder form = new FormBuilder(parent, title);
-                    form.getFormPanel().addWideRow(colorChooser);
-                    if (form.show("OK") == false) {
-                        // Reset the color if the user hit "Cancel".
-                        setColor(originalColor);
-                    }
-                }
-                
-                private void setColor(final Color newColor) {
-                    put(key, newColor);
-                    icon.setColor(newColor);
-                    button.repaint();
-                }
-            });
-            // Remove the over-wide horizontal margins most LAFs use. They're trying to give text some breathing room, but we have no text.
-            Insets margin = button.getMargin();
-            margin.left = margin.right = margin.top = margin.bottom;
-            button.setMargin(margin);
-            button.putClientProperty("JButton.buttonType", "gradient"); // Mac OS 10.5
-            
-            formPanel.addRow(description + ":", button);
+            formPanel.addRow(description + ":", new ColorSwatchButton(getColor(key), description, color -> put(key, color)));
         }
     }
     

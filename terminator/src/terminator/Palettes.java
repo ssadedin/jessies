@@ -181,8 +181,62 @@ public class Palettes {
         return palettes.get(palette);
     }
     
+    /**
+     * The chosen palette with the user's overrides applied, and the overrides themselves.
+     * Rebuilt only when the preferences it depends on change, because it's needed for every run of text painted.
+     */
+    private record Resolved(Color[] basePalette, String paletteOverridesText, String remapsText, ColorOverrides overrides, Color[] palette) {
+    }
+    
+    private static volatile Resolved resolved;
+    
+    private static Resolved resolved() {
+        TerminatorPreferences preferences = Terminator.getPreferences();
+        Color[] basePalette = (Color[]) preferences.get(TerminatorPreferences.PALETTE);
+        String paletteOverridesText = preferences.getString(TerminatorPreferences.PALETTE_OVERRIDES);
+        String remapsText = preferences.getString(TerminatorPreferences.COLOR_REMAPS);
+        Resolved current = resolved;
+        // The preferences hold on to the same objects until they're changed, so identity is enough (and cheap).
+        if (current == null || current.basePalette() != basePalette || current.paletteOverridesText() != paletteOverridesText || current.remapsText() != remapsText) {
+            ColorOverrides overrides = ColorOverrides.parse(paletteOverridesText, remapsText);
+            current = new Resolved(basePalette, paletteOverridesText, remapsText, overrides, overrides.applyTo(toString(basePalette), basePalette));
+            resolved = current;
+        }
+        return current;
+    }
+    
     private static Color[] currentPalette() {
-        return (Color[]) Terminator.getPreferences().get(TerminatorPreferences.PALETTE);
+        return resolved().palette();
+    }
+    
+    /**
+     * Returns the palette the user chose, without their overrides.
+     */
+    public static Color[] currentBasePalette() {
+        return resolved().basePalette();
+    }
+    
+    public static String currentPaletteName() {
+        return toString(currentBasePalette());
+    }
+    
+    public static ColorOverrides currentOverrides() {
+        return resolved().overrides();
+    }
+    
+    /**
+     * Stores new overrides in the preferences, which repaints the terminals.
+     */
+    public static void setOverrides(ColorOverrides overrides) {
+        TerminatorPreferences preferences = Terminator.getPreferences();
+        String paletteOverridesText = overrides.encodePaletteOverrides();
+        String remapsText = overrides.encodeRemaps();
+        if (!paletteOverridesText.equals(preferences.getString(TerminatorPreferences.PALETTE_OVERRIDES))) {
+            preferences.put(TerminatorPreferences.PALETTE_OVERRIDES, paletteOverridesText);
+        }
+        if (!remapsText.equals(preferences.getString(TerminatorPreferences.COLOR_REMAPS))) {
+            preferences.put(TerminatorPreferences.COLOR_REMAPS, remapsText);
+        }
     }
     
     /**
@@ -206,9 +260,30 @@ public class Palettes {
         }
         
         public Color get() {
-            if (fixedColor != null) return fixedColor;
+            if (fixedColor != null) return currentOverrides().remapRgb(fixedColor);
             if (colorSetting != null) return Terminator.getPreferences().getColor(colorSetting);
             return getColor(index);
+        }
+        
+        /**
+         * Returns the palette index (0-255) this ink uses, or -1 if it's a fixed color or a color setting.
+         */
+        public int getIndex() {
+            return (fixedColor != null || colorSetting != null) ? -1 : index;
+        }
+        
+        /**
+         * Returns the 24-bit color this ink was given, before any remapping, or null if it isn't a fixed color.
+         */
+        public Color getFixedColor() {
+            return fixedColor;
+        }
+        
+        /**
+         * Returns the preference key this ink follows, such as the default background, or null.
+         */
+        public String getColorSetting() {
+            return colorSetting;
         }
         
         @Override public String toString() {
@@ -241,9 +316,27 @@ public class Palettes {
      * And these come from a fixed table:
      *    16-231 6x6x6 color cube
      *   232-255 grayscale ramp
+     * Both include the user's overrides.
      */
     public static Color getColor(int index) {
-        return (index < 16) ? currentPalette()[index] : cache[index - 16];
+        Resolved current = resolved();
+        return (index < 16) ? current.palette()[index] : current.overrides().indexRemap(index).orElse(cache[index - 16]);
+    }
+    
+    /**
+     * Returns the color for 'index' (0-255) without the user's overrides.
+     */
+    public static Color getOriginalColor(int index) {
+        return (index < 16) ? currentBasePalette()[index] : cache[index - 16];
+    }
+    
+    private static final String[] COLOR_NAMES = { "Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White" };
+    
+    /**
+     * Returns a name for palette color 'index' (0-15), such as "Red" or "Bright red".
+     */
+    public static String nameOf(int index) {
+        return (index < 8) ? COLOR_NAMES[index] : "Bright " + COLOR_NAMES[index - 8].toLowerCase(Locale.ROOT);
     }
     
     /**
