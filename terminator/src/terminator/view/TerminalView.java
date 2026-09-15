@@ -506,6 +506,23 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
         return viewToModel(point, false);
     }
     
+    /**
+     * Returns the location of the character drawn at 'point', or null if there isn't one there.
+     * Unlike viewToModel, which finds the nearest gap between characters, this finds the character the point is over.
+     */
+    public Location characterLocationAt(Point point) {
+        Location location = viewToModel(point);
+        if (location.getLineIndex() >= model.getLineCount()) {
+            return null;
+        }
+        TextLine line = model.getDisplayTextLine(location.getLineIndex());
+        int offset = location.getCharOffset();
+        if (offset > 0 && getFontMetrics(getFont()).stringWidth(line.getString().substring(0, offset)) > point.x - getInsets().left) {
+            --offset;
+        }
+        return (offset < line.length()) ? new Location(location.getLineIndex(), offset) : null;
+    }
+    
     public Location viewToModel(Point point, boolean blockMode) {
         Insets insets = getInsets();
         int lineIndex = (point.y - insets.top) / getCharUnitSize().height;
@@ -1027,8 +1044,7 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
                 g.drawLine(x, strikeY, x + textWidth, strikeY);
             }
             
-            if ((attributes & Style.DIM) != 0) foreground = foreground.darker();
-            if ((attributes & Style.BOLD) != 0) foreground = foreground.brighter();
+            foreground = Style.adjustIntensity(foreground, attributes);
             
             // TODO: Style.BLINK (probably not!)
             

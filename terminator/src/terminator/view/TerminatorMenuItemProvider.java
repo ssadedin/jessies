@@ -7,6 +7,7 @@ import java.awt.event.*;
 import java.util.*;
 import javax.swing.*;
 import terminator.*;
+import terminator.model.*;
 
 public class TerminatorMenuItemProvider implements MenuItemProvider {
     private final JTerminalPane terminalPane;
@@ -37,7 +38,42 @@ public class TerminatorMenuItemProvider implements MenuItemProvider {
     
     public void provideMenuItems(MouseEvent e, Collection<Action> actions) {
         actions.addAll(Arrays.asList(menuAndKeyActions));
+        addColorItems(e, actions);
         addInfoItems(actions);
+    }
+    
+    private void addColorItems(MouseEvent e, Collection<Action> actions) {
+        actions.add(null);
+        TerminalView view = terminalPane.getTerminalView();
+        Location location = view.characterLocationAt(e.getPoint());
+        if (location != null) {
+            TextLine line = view.getModel().getDisplayTextLine(location.getLineIndex());
+            Style style = line.getStyleAt(location.getCharOffset());
+            String sampleText = ScreenColors.sampleOf(runContaining(line, location.getCharOffset()));
+            actions.add(new AbstractAction("Adjust This Color...") {
+                public void actionPerformed(ActionEvent event) {
+                    ColorAdjustDialog.show(terminalPane, style, sampleText, true);
+                }
+            });
+        }
+        actions.add(new AbstractAction("Customize Colors...") {
+            public void actionPerformed(ActionEvent event) {
+                PaletteCustomizeDialog.show(terminalPane, terminalPane.getTerminalView(), true);
+            }
+        });
+    }
+    
+    /**
+     * Returns the text of the run of identically-styled text that includes the character at 'offset'.
+     */
+    private static String runContaining(TextLine line, int offset) {
+        for (int start = 0, done; start < line.length(); start = done) {
+            done = line.getRunLimit(start, line.length());
+            if (offset < done) {
+                return line.getSubstring(start, done);
+            }
+        }
+        return "";
     }
     
     private void addInfoItems(Collection<Action> actions) {

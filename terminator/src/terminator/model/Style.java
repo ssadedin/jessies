@@ -90,6 +90,48 @@ public final class Style {
         return background != null ? background.get() : Terminator.getPreferences().getColor(TerminatorPreferences.BACKGROUND_COLOR);
     }
     
+    /**
+     * Returns the color text in this style is drawn in, after reverse video, hidden text, dim and bold,
+     * as TerminalView.paintStyledText draws it.
+     */
+    public Color getDrawnForeground() {
+        Color color = ((attributes & REVERSE) != 0) ? getBackground() : getForeground();
+        if ((attributes & HIDDEN) != 0) {
+            color = getDrawnBackground();
+        }
+        return adjustIntensity(color, attributes);
+    }
+    
+    /**
+     * Returns the background text in this style is drawn on, after reverse video.
+     */
+    public Color getDrawnBackground() {
+        return ((attributes & REVERSE) != 0) ? getForeground() : getBackground();
+    }
+    
+    /**
+     * Returns where the drawn foreground color comes from, allowing for reverse video.
+     */
+    public ColorSource getDrawnForegroundSource() {
+        return ((attributes & REVERSE) != 0) ? ColorSource.forInk(background, TerminatorPreferences.BACKGROUND_COLOR) : ColorSource.forInk(foreground, TerminatorPreferences.FOREGROUND_COLOR);
+    }
+    
+    /**
+     * Returns where the drawn background color comes from, allowing for reverse video.
+     */
+    public ColorSource getDrawnBackgroundSource() {
+        return ((attributes & REVERSE) != 0) ? ColorSource.forInk(foreground, TerminatorPreferences.FOREGROUND_COLOR) : ColorSource.forInk(background, TerminatorPreferences.BACKGROUND_COLOR);
+    }
+    
+    /**
+     * Applies dim and bold to a text color.
+     */
+    public static Color adjustIntensity(Color foreground, int attributes) {
+        if ((attributes & DIM) != 0) foreground = foreground.darker();
+        if ((attributes & BOLD) != 0) foreground = foreground.brighter();
+        return foreground;
+    }
+    
     public static Style getDefaultStyle() {
         return DEFAULT_STYLE;
     }
