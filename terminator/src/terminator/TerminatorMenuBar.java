@@ -792,9 +792,6 @@ public class TerminatorMenuBar extends EMenuBar {
             frame.cycleTab(delta);
         }
     }
-<<<<<<< HEAD
-
-=======
     
     public static class SetWindowNameAction extends AbstractFrameAction {
         public SetWindowNameAction() {
@@ -820,7 +817,6 @@ public class TerminatorMenuBar extends EMenuBar {
         }
     }
     
->>>>>>> 5b02d479 (feat: add "Set Window Name" menu option to customize window titles)
     public static class MoveTabAction extends AbstractTabAction {
         private int delta;
 
