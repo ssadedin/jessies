@@ -26,11 +26,16 @@ public final class LlmSuggestController {
      * The Suggest shortcut: Ctrl+Cmd+L on Mac OS, Ctrl+Shift+L elsewhere.
      */
     public static final KeyStroke SUGGEST_KEY_STROKE;
+    /**
+     * The Ask shortcut, which opens the overlay's request box: Ctrl+Cmd+R on Mac OS, Ctrl+Shift+R elsewhere.
+     */
+    public static final KeyStroke ASK_KEY_STROKE;
     // Kept separately because KeyStroke.getModifiers() also includes the legacy modifier bits.
-    private static final int SUGGEST_MODIFIERS = InputEvent.CTRL_DOWN_MASK | (GuiUtilities.isMacOs() ? InputEvent.META_DOWN_MASK : InputEvent.SHIFT_DOWN_MASK);
+    private static final int LLM_MODIFIERS = InputEvent.CTRL_DOWN_MASK | (GuiUtilities.isMacOs() ? InputEvent.META_DOWN_MASK : InputEvent.SHIFT_DOWN_MASK);
     private static final int MODIFIER_MASK = InputEvent.CTRL_DOWN_MASK | InputEvent.META_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK;
     static {
-        SUGGEST_KEY_STROKE = KeyStroke.getKeyStroke(KeyEvent.VK_L, SUGGEST_MODIFIERS);
+        SUGGEST_KEY_STROKE = KeyStroke.getKeyStroke(KeyEvent.VK_L, LLM_MODIFIERS);
+        ASK_KEY_STROKE = KeyStroke.getKeyStroke(KeyEvent.VK_R, LLM_MODIFIERS);
     }
 
     private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool(runnable -> {
@@ -66,7 +71,7 @@ public final class LlmSuggestController {
 
     public LlmSuggestController(JTerminalPane pane) {
         this.pane = pane;
-        overlay.setActions(this::dismiss, this::insertShownCommand);
+        overlay.setActions(this::dismiss, this::insertShownCommand, request -> suggest(Optional.of(request)), pane::requestFocus);
     }
 
     public SuggestionOverlay getOverlay() {
@@ -77,9 +82,31 @@ public final class LlmSuggestController {
      * Starts a suggestion for the pane's current contents. Call on the event dispatch thread.
      */
     public void suggest() {
+        // A request part-typed in the box is what the user wants asked, even if they press Suggest rather than Enter.
+        suggest(overlay.pendingRequest());
+    }
+
+    /**
+     * Opens the overlay's request box, so the user can ask for something specific rather than leaving the
+     * model to work out what would help. Nothing is sent until they press Enter. Call on the event dispatch thread.
+     */
+    public void ask() {
         LlmSettings settings = LlmSettings.fromPreferences(Terminator.getPreferences());
-        if (!settings.enabled()) {
-            SimpleDialog.showAlert(pane, "LLM suggestions are turned off", "Nothing is sent anywhere until you turn on \"Enable LLM suggestions\" in the LLM tab of Preferences.");
+        if (!enabledOrComplain(settings)) {
+            return;
+        }
+        String initialRequest = overlay.isVisible() ? overlay.currentRequest() : "";
+        overlay.startRequestEntry(pane.getTerminalView().getFont(), settings.overlayFontPercent(), initialRequest);
+    }
+
+    /**
+     * Starts a suggestion for the pane's current contents. Call on the event dispatch thread.
+     *
+     * @param boxRequest what the user typed in the overlay's request box, if anything, which skips the classification pass
+     */
+    public void suggest(Optional<String> boxRequest) {
+        LlmSettings settings = LlmSettings.fromPreferences(Terminator.getPreferences());
+        if (!enabledOrComplain(settings)) {
             return;
         }
         cancel();
@@ -94,6 +121,7 @@ public final class LlmSuggestController {
         AtomicReference<Optional<RequestDetector.DetectedRequest>> detectedRequest = new AtomicReference<>(Optional.empty());
         tabMayInsert = true;
         overlay.start(snapshot.selectionOnly() ? "Reading the selection..." : "Reading the terminal...", font, settings.overlayFontPercent());
+        boxRequest.ifPresent(overlay::updateRequest);
 
         // Streamed text is batched and delivered to the overlay by a timer, rather than flooding the event queue.
         StringBuilder pendingText = new StringBuilder();
@@ -122,8 +150,8 @@ public final class LlmSuggestController {
                 LlmFiles.Loaded files = LlmFiles.load();
                 OpenAiClient client = clientFor(settings);
 
-                // Pass 1, unless a request on the cursor line (or the settings) already decide the scenario.
-                SuggestionPipeline.Choice choice = SuggestionPipeline.chooseWithoutClassifier(snapshot, settings).orElse(null);
+                // Pass 1, unless a request in the box or on the cursor line (or the settings) already decides the scenario.
+                SuggestionPipeline.Choice choice = SuggestionPipeline.chooseWithoutClassifier(snapshot, settings, boxRequest).orElse(null);
                 if (choice == null) {
                     statusPrefix.set("Working out what would help");
                     SuggestionPipeline.PreparedPrompt classification = SuggestionPipeline.prepareClassification(snapshot, settings, files);
@@ -146,6 +174,13 @@ public final class LlmSuggestController {
                     LlmDebugLog.append("request to " + settings.endpoint() + " model " + settings.model() + " template " + prompt.templateName(), describe(prompt));
                 }
                 detectedRequest.set(prompt.request());
+                // Now the request is settled, whether the user typed it or the classifier worked it out.
+                String settledRequest = prompt.choice().requestText();
+                GuiUtilities.invokeLater(() -> {
+                    if (generation.get() == requestGeneration) {
+                        overlay.updateRequest(settledRequest);
+                    }
+                });
                 statusPrefix.set(SuggestionPipeline.statusFor(choice, files.templates()));
                 OpenAiClient.ChatCall call = client.streamChat(prompt.chatRequest(), text -> {
                     synchronized (pendingText) {
@@ -166,6 +201,17 @@ public final class LlmSuggestController {
                 GuiUtilities.invokeLater(() -> finish(requestGeneration, ex, snapshot, Optional.empty()));
             }
         });
+    }
+
+    /**
+     * Returns whether suggestions are turned on, explaining that they aren't if they're not.
+     */
+    private boolean enabledOrComplain(LlmSettings settings) {
+        if (settings.enabled()) {
+            return true;
+        }
+        SimpleDialog.showAlert(pane, "LLM suggestions are turned off", "Nothing is sent anywhere until you turn on \"Enable LLM suggestions\" in the LLM tab of Preferences.");
+        return false;
     }
 
     /**
@@ -296,7 +342,7 @@ public final class LlmSuggestController {
             return true;
         }
         boolean isModifier = keyCode == KeyEvent.VK_SHIFT || keyCode == KeyEvent.VK_CONTROL || keyCode == KeyEvent.VK_META || keyCode == KeyEvent.VK_ALT || keyCode == KeyEvent.VK_ALT_GRAPH;
-        if (!isModifier && !TerminatorMenuBar.isKeyboardEquivalent(event) && !isSuggestKeyStroke(event) && tabMayInsert) {
+        if (!isModifier && !TerminatorMenuBar.isKeyboardEquivalent(event) && !isLlmKeyStroke(event) && tabMayInsert) {
             // From now on Tab is for the shell (completion, say), and the Insert button inserts the command.
             tabMayInsert = false;
             overlay.setHint("Esc to close");
@@ -347,11 +393,17 @@ public final class LlmSuggestController {
             return true;
         }
         swallowEscapeKeyTyped = false;
-        return (event.getModifiersEx() & MODIFIER_MASK) == SUGGEST_MODIFIERS && (event.getKeyChar() == ('L' - '@') || Character.toUpperCase(event.getKeyChar()) == 'L');
+        if ((event.getModifiersEx() & MODIFIER_MASK) != LLM_MODIFIERS) {
+            return false;
+        }
+        // Otherwise the control character reaches the shell, where ^R starts a reverse history search.
+        char keyChar = event.getKeyChar();
+        return keyChar == ('L' - '@') || keyChar == ('R' - '@') || Character.toUpperCase(keyChar) == 'L' || Character.toUpperCase(keyChar) == 'R';
     }
 
-    private static boolean isSuggestKeyStroke(KeyEvent event) {
-        return event.getKeyCode() == KeyEvent.VK_L && (event.getModifiersEx() & MODIFIER_MASK) == SUGGEST_MODIFIERS;
+    private static boolean isLlmKeyStroke(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        return (keyCode == KeyEvent.VK_L || keyCode == KeyEvent.VK_R) && (event.getModifiersEx() & MODIFIER_MASK) == LLM_MODIFIERS;
     }
 
     /**
@@ -401,6 +453,7 @@ public final class LlmSuggestController {
     public void previewRequest() {
         LlmSettings settings = LlmSettings.fromPreferences(Terminator.getPreferences());
         TerminalSnapshot snapshot = captureSnapshot(settings);
+        Optional<String> boxRequest = overlay.pendingRequest();
         EXECUTOR.execute(() -> {
             String details;
             try {
@@ -409,8 +462,9 @@ public final class LlmSuggestController {
                 details = "Enabled: " + (settings.enabled() ? "yes" : "no (nothing will be sent)") + "\n"
                         + "Endpoint: " + settings.endpoint() + (endpointProblem.isPresent() ? "\n  BLOCKED: " + endpointProblem.get() : "") + "\n"
                         + "Terminal text: " + (snapshot.selectionOnly() ? "only the selection" : "the whole terminal (select text to send only that)") + "\n"
-                        + "Working context: " + (snapshot.workingContext().isEmpty() ? "none (LLM > Set Working Context...)" : "set") + "\n";
-                Optional<SuggestionPipeline.Choice> choice = SuggestionPipeline.chooseWithoutClassifier(snapshot, settings);
+                        + "Working context: " + (snapshot.workingContext().isEmpty() ? "none (LLM > Set Working Context...)" : "set") + "\n"
+                        + "Request box: " + boxRequest.orElse("empty (the request is worked out from the terminal)") + "\n";
+                Optional<SuggestionPipeline.Choice> choice = SuggestionPipeline.chooseWithoutClassifier(snapshot, settings, boxRequest);
                 if (choice.isPresent()) {
                     details += describe(SuggestionPipeline.prepare(snapshot, settings, files, choice.get()));
                 } else {
@@ -431,7 +485,8 @@ public final class LlmSuggestController {
         StringBuilder result = new StringBuilder();
         result.append("Model: ").append(prompt.chatRequest().model()).append('\n');
         result.append("Template: ").append(prompt.templateName()).append('\n');
-        prompt.request().ifPresent(request -> result.append("Detected request: ").append(request.marker()).append(' ').append(request.text()).append('\n'));
+        result.append("Request (").append(prompt.choice().requestSource()).append("): ").append(prompt.choice().requestText().isEmpty() ? "(none)" : prompt.choice().requestText()).append('\n');
+        prompt.request().ifPresent(request -> result.append("Replaceable on the cursor line: ").append(request.marker()).append(' ').append(request.text()).append('\n'));
         result.append("Secrets redacted: ").append(prompt.redactionCount()).append('\n');
         for (String warning : prompt.warnings()) {
             result.append("Warning: ").append(warning).append('\n');

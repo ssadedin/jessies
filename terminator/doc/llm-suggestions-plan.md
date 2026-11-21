@@ -29,10 +29,13 @@ activity in v1.
 1. The user is in a shell, often over SSH. They either:
    - type a comment on the prompt line, such as `# find files over 1G modified this week`, or
    - have just hit an error (a failed command, or an error in a log they're
-     viewing) and type nothing.
-2. They press **Ctrl+Cmd+L** on Mac, or **Ctrl+Shift+L** on Linux/Windows,
-   whatever the "use Alt as Meta" setting. The action is also in the
-   **Edit → LLM** menu.
+     viewing) and type nothing, or
+   - press the Ask shortcut and type the request in the overlay's **Request**
+     box, which is the only way when there's no prompt line to type on (a
+     full-screen editor, say) or when the command line is already full.
+2. They press **Ctrl+Cmd+L** on Mac, or **Ctrl+Shift+L** on Linux/Windows
+   (**Ctrl+Cmd+R** / **Ctrl+Shift+R** for Ask), whatever the "use Alt as Meta"
+   setting. Both actions are also in the **Edit → LLM** menu.
 3. The overlay appears straight away with a status line
    (`Reading request…` / `Diagnosing command error…`). Esc cancels.
 4. The answer streams into the overlay. *(Redesigned in Phase 3: nothing is
@@ -46,6 +49,10 @@ activity in v1.
      isn't a command.
    - Esc, or any other key, closes the overlay; the key still reaches the
      terminal.
+5. The **Request** row at the bottom of the overlay shows what's being
+   answered, whether the user typed it or the classifier worked it out.
+   **Edit** puts it in the box to change and ask again, so a question can be
+   refined without retyping it.
 
 ## 3. Architecture
 
@@ -426,14 +433,25 @@ budget before the screen does.
   from the palette: background is the terminal background mixed about 8%
   toward the foreground, at 95% opacity; the border is the selection colour.
 - Contents: a header line (scenario and status/spinner), a body (read-only
-  `JTextArea` with wrapping, streamed into), and a footer (`Copy` · `Esc to close`).
+  `JTextArea` with wrapping, streamed into), a **Request** row, and a footer
+  (`Copy` · `Esc to close`).
   Revised after real use: the header has a × close button and the footer an `Insert`
   button for commands. The overlay stays open until Esc, ×, Insert or a new suggestion;
   typing no longer closes it or cancels the request (see the decisions log).
+- The **Request** row shows the request with an `Edit` button, or a `JTextField`
+  with an `Ask` button while one is being typed. The two swap in a `CardLayout`,
+  and the row shares `BorderLayout.SOUTH` with the footer so the height
+  calculation covers both.
 - Code fences in the reply are shown as-is. Markdown rendering is out of
   scope for v1.
-- Focus stays on the terminal. The overlay never takes keyboard focus. Key
-  behaviour is handled in `JTerminalPane.KeyHandler` (§3.2).
+- Focus stays on the terminal except while a request is being typed, when the
+  request box has it (like `FindPanel`, and the one exception to the original
+  rule that the overlay never takes focus). Enter asks, Esc and Tab hand focus
+  back and keep what was typed for next time, and `LlmSuggestController` is
+  given a `returnFocus` action to call whenever editing ends, including when the
+  overlay is closed from the × button. All the overlay's other components stay
+  unfocusable, so the rest of the time key behaviour is handled in
+  `JTerminalPane.KeyHandler` (§3.2).
 - Errors (connection refused, 4xx/5xx, timeout, endpoint rejected) appear in
   the overlay in the error colour with a one-line hint.
 
@@ -849,6 +867,7 @@ accuracy around rather than improving it. Changes as a result:
 | 2026-09-13 | Gson 2.14.0. Overlay font size is a percentage. The Edit → LLM menu arrives with its actions in Phase 2. |
 | 2026-09-13 | Phase 4: when it's unclear what the user wants, **explain what's in the terminal** (code, diffs, config, output) rather than guessing. `explain` is the classifier's fallback, and `general` explains too. |
 | 2026-09-14 | After real use: **the overlay stays open** while typing (it was too easy to lose a request or answer with a stray key press); only Esc, ×, Insert or a new suggestion close it, and Tab stops inserting once the user types. **A selection replaces the terminal text** in the request. **Per-terminal working context** (Edit → LLM → Set Working Context..., in memory only) goes in its own template section, which is left out when empty using new `{{#name}}` sections. The classifier template doesn't include it yet, to keep its tuning. |
+| 2026-11-21 | **A request can be typed in the overlay** (Ask, Ctrl+Cmd+R / Ctrl+Shift+R), which is the only way to ask when there's no prompt line to type on. The overlay grew a **Request** row showing what's being answered, with `Edit` to change it and ask again. The request box is the one overlay component that takes keyboard focus; it hands focus back on Enter, Esc, Tab and close. A typed request skips the classification pass and uses `explicit-request`, whose wording now depends on `{{request_from_box}}`; `Choice` records where the request came from (`RequestSource`). |
 | 2026-09-13 | Phase 3 redesigned after trying Phase 2: **no automatic insertion**. Tab inserts a shown command (without a `#` prefix, never run); if that isn't safe it's copied instead. Copy and the Copy shortcut copy just the command. |
 
 ## 13. Open questions

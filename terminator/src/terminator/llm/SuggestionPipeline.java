@@ -10,9 +10,10 @@ import terminator.llm.RequestDetector.DetectedRequest;
  * Turns a terminal snapshot into the requests to send, without doing any I/O itself, so the same code
  * serves both suggestions and "Preview Request...". See section 6.1 of the plan.
  *
- * A request typed as a comment on the cursor line goes straight to the "explicit-request" template.
- * Otherwise, pass 1 asks the classifier which scenario fits (see Classifier), and pass 2 renders that
- * scenario's template. With "Skip classification pass" on, the "general" template is used instead.
+ * A request the user typed in the overlay's request box, or as a comment on the cursor line, goes straight
+ * to the "explicit-request" template. Otherwise, pass 1 asks the classifier which scenario fits (see
+ * Classifier), and pass 2 renders that scenario's template. With "Skip classification pass" on, the
+ * "general" template is used instead.
  */
 public final class SuggestionPipeline {
     public static final String EXPLICIT_REQUEST_TEMPLATE = "explicit-request";
@@ -24,17 +25,32 @@ public final class SuggestionPipeline {
     private static final int MINIMUM_SCREEN_BUDGET = 1000;
 
     /**
+     * Where a request came from, which decides how the template introduces it, and what the overlay says about it.
+     */
+    public enum RequestSource {
+        /** The user typed it in the overlay's request box. */
+        BOX,
+        /** The user typed it on the cursor line, usually after a comment marker. */
+        CURSOR_LINE,
+        /** The classifier worked out what the user seems to need. */
+        INFERRED,
+        /** There's no request: the scenario speaks for itself. */
+        NONE
+    }
+
+    /**
      * Which template answers the request, and with what request text.
      *
      * @param templateName the template for pass 2
      * @param insertableRequest a request whose position on the cursor line is known for certain, so a suggested command can replace it
      * @param requestText what the user asked for or seems to need ("" if unknown)
      * @param commentMarker the comment marker the user typed, or "#"
+     * @param requestSource where requestText came from
      * @param notes things worth showing in a preview or debug log, such as why the classifier's choice was overridden
      */
-    public record Choice(String templateName, Optional<DetectedRequest> insertableRequest, String requestText, String commentMarker, List<String> notes) {
+    public record Choice(String templateName, Optional<DetectedRequest> insertableRequest, String requestText, String commentMarker, RequestSource requestSource, List<String> notes) {
         static Choice explainBecause(String note) {
-            return new Choice(EXPLAIN_TEMPLATE, Optional.empty(), "", "#", List.of(note));
+            return new Choice(EXPLAIN_TEMPLATE, Optional.empty(), "", "#", RequestSource.NONE, List.of(note));
         }
     }
 
@@ -59,17 +75,34 @@ public final class SuggestionPipeline {
     }
 
     /**
-     * Returns the choice if it can be made without asking the classifier: a request detected on the cursor
-     * line, or the "general" template when classification is turned off. Returns empty if pass 1 is needed.
+     * As chooseWithoutClassifier below, for a suggestion the user didn't type a request for.
      */
     public static Optional<Choice> chooseWithoutClassifier(TerminalSnapshot snapshot, LlmSettings settings) {
+        return chooseWithoutClassifier(snapshot, settings, Optional.empty());
+    }
+
+    /**
+     * Returns the choice if it can be made without asking the classifier: a request the user typed in the
+     * overlay's request box, a request detected on the cursor line, or the "general" template when
+     * classification is turned off. Returns empty if pass 1 is needed.
+     *
+     * @param boxRequest what the user typed in the overlay's request box, if anything
+     */
+    public static Optional<Choice> chooseWithoutClassifier(TerminalSnapshot snapshot, LlmSettings settings, Optional<String> boxRequest) {
         // In a full-screen application the cursor line is whatever's being edited, such as a line of code, not a prompt.
         Optional<DetectedRequest> request = snapshot.alternateBuffer() ? Optional.empty() : RequestDetector.detect(snapshot.cursorLine(), snapshot.cursorColumn(), settings.commentMarkers());
+        Optional<String> typed = boxRequest.map(String::strip).filter(text -> !text.isEmpty());
+        if (typed.isPresent()) {
+            // The user has said what they want, so there's nothing for the classifier to work out. A request
+            // typed on the cursor line too is still worth keeping, so a suggested command can replace it.
+            String marker = request.map(DetectedRequest::marker).filter(text -> !text.isEmpty()).orElse("#");
+            return Optional.of(new Choice(EXPLICIT_REQUEST_TEMPLATE, request, typed.get(), marker, RequestSource.BOX, List.of()));
+        }
         if (request.isPresent()) {
-            return Optional.of(new Choice(EXPLICIT_REQUEST_TEMPLATE, request, request.get().text(), request.get().marker(), List.of()));
+            return Optional.of(new Choice(EXPLICIT_REQUEST_TEMPLATE, request, request.get().text(), request.get().marker(), RequestSource.CURSOR_LINE, List.of()));
         }
         if (settings.skipClassification()) {
-            return Optional.of(new Choice(GENERAL_TEMPLATE, Optional.empty(), "", "#", List.of()));
+            return Optional.of(new Choice(GENERAL_TEMPLATE, Optional.empty(), "", "#", RequestSource.NONE, List.of()));
         }
         return Optional.empty();
     }
@@ -84,7 +117,7 @@ public final class SuggestionPipeline {
         for (PromptTemplates.Scenario scenario : files.templates().scenarios()) {
             scenarios.append("- \"").append(scenario.name()).append("\": ").append(scenario.description()).append('\n');
         }
-        Choice placeholder = new Choice(CLASSIFY_TEMPLATE, Optional.empty(), "", "#", List.of());
+        Choice placeholder = new Choice(CLASSIFY_TEMPLATE, Optional.empty(), "", "#", RequestSource.NONE, List.of());
         PreparedPrompt prompt = render(CLASSIFY_TEMPLATE, snapshot, settings, files, placeholder, Map.of("scenarios", scenarios.toString().strip()), settings.classifierModel());
         OpenAiClient.ChatRequest chatRequest = prompt.chatRequest().withTemperature(0).withJsonResponse();
         return new PreparedPrompt(prompt.templateName(), placeholder, chatRequest, prompt.system(), prompt.user(), prompt.redactionCount(), prompt.warnings());
@@ -127,6 +160,8 @@ public final class SuggestionPipeline {
         variables.put("os", System.getProperty("os.name", "unknown"));
         variables.put("request", choice.requestText().isBlank() ? "(not stated)" : redact.apply(choice.requestText()));
         variables.put("comment_marker", choice.commentMarker());
+        // Blank unless the user typed the request in the overlay, so the template can say where it came from.
+        variables.put("request_from_box", choice.requestSource() == RequestSource.BOX ? "yes" : "");
         variables.put("user_context", userContext);
         // Blank unless set, so templates can leave out the whole section with {{#working_context}}.
         variables.put("working_context", redact.apply(snapshot.workingContext()));
@@ -200,6 +235,35 @@ public final class SuggestionPipeline {
         Assert.equals(chooseWithoutClassifier(vim, testSettings(true, false)), Optional.empty());
     }
 
+    @Test private static void testRequestTypedInTheBox() {
+        LlmSettings settings = testSettings(true, false);
+        PromptTemplates templates = PromptTemplates.fromSources(Map.of(
+                "explicit-request", "---\nscenario: explicit-request\n---\n---8<---\n{{#request_from_box}}Box:{{/request_from_box}}{{^request_from_box}}Line ({{comment_marker}}):{{/request_from_box}} {{request}}"));
+        LlmFiles.Loaded files = new LlmFiles.Loaded(templates, Redactor.withBuiltInPatterns(), "", List.of());
+
+        // A typed request speaks for itself: no classification, and nothing on the cursor line to replace.
+        TerminalSnapshot plain = TerminalSnapshot.fromLines(List.of("$ make", "error: foo", "$ "), "$ ", 2, false, "", 80, 8000);
+        Choice typed = chooseWithoutClassifier(plain, settings, Optional.of("  why did this fail?  ")).get();
+        Assert.equals(typed.templateName(), EXPLICIT_REQUEST_TEMPLATE);
+        Assert.equals(typed.requestText(), "why did this fail?");
+        Assert.equals(typed.requestSource(), RequestSource.BOX);
+        Assert.equals(typed.insertableRequest(), Optional.empty());
+        Assert.equals(prepare(plain, settings, files, typed).user(), "Box: why did this fail?");
+
+        // It beats a request on the cursor line, whose span is still kept so a suggested command can replace it.
+        TerminalSnapshot withComment = TerminalSnapshot.fromLines(List.of("$ -- list big files"), "$ -- list big files", 19, false, "", 80, 8000);
+        Choice both = chooseWithoutClassifier(withComment, settings, Optional.of("list big directories")).get();
+        Assert.equals(both.requestText(), "list big directories");
+        Assert.equals(both.insertableRequest().map(DetectedRequest::text), Optional.of("list big files"));
+        Assert.equals(both.commentMarker(), "--");
+        Assert.equals(prepare(withComment, settings, files, both).user(), "Box: list big directories");
+
+        // A blank box is the same as no box at all.
+        Assert.equals(chooseWithoutClassifier(plain, settings, Optional.of("   ")), Optional.empty());
+        Assert.equals(chooseWithoutClassifier(withComment, settings, Optional.of("")).get().requestSource(), RequestSource.CURSOR_LINE);
+        Assert.equals(prepare(withComment, settings, files, chooseWithoutClassifier(withComment, settings).get()).user(), "Line (--): list big files");
+    }
+
     @Test private static void testClassificationPrompt() {
         TerminalSnapshot snapshot = TerminalSnapshot.fromLines(List.of("PS> ' what is this"), "PS> ' what is this", 18, false, "", 80, 8000);
         LlmFiles.Loaded files = new LlmFiles.Loaded(TEST_TEMPLATES, Redactor.withBuiltInPatterns(), "", List.of("a load warning"));
@@ -256,7 +320,7 @@ public final class SuggestionPipeline {
         Assert.contains(classification.user(), "make: *** No targets.  Stop.");
 
         for (PromptTemplates.Scenario scenario : templates.scenarios()) {
-            Choice choice = new Choice(scenario.templateName(), Optional.empty(), "fix the build", "#", List.of());
+            Choice choice = new Choice(scenario.templateName(), Optional.empty(), "fix the build", "#", RequestSource.INFERRED, List.of());
             PreparedPrompt prompt = prepare(snapshot, testSettings(true, false), files, choice);
             Assert.equals(scenario.name() + " " + prompt.warnings(), scenario.name() + " []");
             Assert.contains(prompt.system(), "Terminator");

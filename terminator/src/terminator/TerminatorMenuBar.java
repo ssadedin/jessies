@@ -410,6 +410,7 @@ public class TerminatorMenuBar extends EMenuBar {
     private JMenu makeLlmMenu() {
         JMenu menu = GuiUtilities.makeMenu("LLM", 'L');
         menu.add(new LlmSuggestAction());
+        menu.add(new LlmAskAction());
         menu.add(new LlmSetWorkingContextAction());
         menu.add(new LlmPreviewRequestAction());
         menu.add(new LlmShowFilesAction());
@@ -425,6 +426,18 @@ public class TerminatorMenuBar extends EMenuBar {
         @Override
         protected void performPaneAction(JTerminalPane terminalPane) {
             terminalPane.getLlmController().suggest();
+        }
+    }
+
+    public static class LlmAskAction extends AbstractPaneAction {
+        public LlmAskAction() {
+            super("Ask...");
+            putValue(ACCELERATOR_KEY, LlmSuggestController.ASK_KEY_STROKE);
+        }
+
+        @Override
+        protected void performPaneAction(JTerminalPane terminalPane) {
+            terminalPane.getLlmController().ask();
         }
     }
 
