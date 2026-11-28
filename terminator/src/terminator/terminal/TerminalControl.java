@@ -212,6 +212,12 @@ public class TerminalControl {
             model.setStyle(Style.getDefaultStyle());
             model.setCursorVisible(true);
             model.useAlternateBuffer(false);
+            // Apps that crash or are killed often leave mouse reporting enabled, which makes
+            // clicks and drags emit garbage instead of selecting text. A full reset (ESC c,
+            // which is what reset(1)/tput reset send) should clear that, as it does in xterm.
+            model.setMouseTracking(false);
+            model.setCellMotionMouseTracking(false);
+            model.setBracketedPasteMode(false);
         }
     }
     
