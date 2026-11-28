@@ -5,6 +5,7 @@ import java.util.*;
 import org.jessies.test.*;
 import terminator.llm.RequestDetector.DetectedRequest;
 import terminator.llm.SuggestionPipeline.Choice;
+import terminator.llm.SuggestionPipeline.RequestSource;
 
 /**
  * Interprets the pass 1 classifier's reply. See section 6.1 of the plan.
@@ -30,7 +31,7 @@ public final class Classifier {
         String request = string(json.get(), "request");
         String note = "The classifier chose \"" + scenarioName + "\"" + (request.isEmpty() ? "" : " (" + request + ")") + ".";
         if (!scenarioName.equals(SuggestionPipeline.EXPLICIT_REQUEST_TEMPLATE)) {
-            return new Choice(scenario.get().templateName(), Optional.empty(), request, "#", List.of(note));
+            return new Choice(scenario.get().templateName(), Optional.empty(), request, "#", RequestSource.INFERRED, List.of(note));
         }
 
         String span = string(json.get(), "request_span");
@@ -38,13 +39,13 @@ public final class Classifier {
         Optional<DetectedRequest> verified = snapshot.alternateBuffer() ? Optional.empty() : RequestDetector.verifyClassifierRequest(snapshot.cursorLine(), snapshot.cursorColumn(), span, marker);
         if (verified.isPresent()) {
             DetectedRequest found = verified.get();
-            return new Choice(scenario.get().templateName(), verified, found.text(), found.marker().isEmpty() ? "#" : found.marker(), List.of(note + " The request was found on the cursor line."));
+            return new Choice(scenario.get().templateName(), verified, found.text(), found.marker().isEmpty() ? "#" : found.marker(), RequestSource.CURSOR_LINE, List.of(note + " The request was found on the cursor line."));
         }
         String requestText = !request.isEmpty() ? request : span;
         if (requestText.isBlank()) {
             return Choice.explainBecause(note + " But it gave no request, so the explain scenario was used.");
         }
-        return new Choice(scenario.get().templateName(), Optional.empty(), requestText, marker.isEmpty() ? "#" : marker, List.of(note + " Its request text wasn't found at the end of the cursor line, so a suggested command can be copied but not inserted."));
+        return new Choice(scenario.get().templateName(), Optional.empty(), requestText, marker.isEmpty() ? "#" : marker, RequestSource.INFERRED, List.of(note + " Its request text wasn't found at the end of the cursor line, so a suggested command can be copied but not inserted."));
     }
 
     /**

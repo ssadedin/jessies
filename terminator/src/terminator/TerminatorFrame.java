@@ -43,15 +43,7 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
             title.append(windowName).append(" \u2014 ");
         }
         if (terminals.size() >= 1) {
-            JTerminalPane pane = null;
-            if (tabbedPane == null) {
-                pane = terminals.get(0);
-            } else {
-                Component selected = tabbedPane.getSelectedComponent();
-                if (selected instanceof JTerminalPane) {
-                    pane = (JTerminalPane) selected;
-                }
-            }
+            JTerminalPane pane = getSelectedPane();
             if (pane != null) {
                 title.append(pane.getTerminalName());
             }
@@ -237,6 +229,20 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
 
     public boolean hasTabbedPane() {
         return tabbedPane != null;
+    }
+
+    /**
+     * Returns the terminal being shown, or null if there isn't one (such as when a collapsed tab group is selected).
+     */
+    public JTerminalPane getSelectedPane() {
+        if (terminals.isEmpty()) {
+            return null;
+        }
+        if (tabbedPane == null) {
+            return terminals.get(0);
+        }
+        Component selected = tabbedPane.getSelectedComponent();
+        return (selected instanceof JTerminalPane) ? (JTerminalPane) selected : null;
     }
 
     public TerminatorTabbedPane getTabbedPane() {

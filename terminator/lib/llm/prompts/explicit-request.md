@@ -12,7 +12,12 @@ status: Answering
 
 ## Request
 
+{{#request_from_box}}
+The user typed this request in Terminator's request box:
+{{/request_from_box}}
+{{^request_from_box}}
 The user typed this request on the cursor line, after the comment marker "{{comment_marker}}":
+{{/request_from_box}}
 
 {{request}}
 

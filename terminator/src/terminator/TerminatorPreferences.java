@@ -9,6 +9,7 @@ import java.awt.image.*;
 import java.util.*;
 import java.util.List;
 import javax.swing.*;
+import terminator.view.*;
 
 public class TerminatorPreferences extends Preferences {
     public static final String BACKGROUND_COLOR = "background";
@@ -28,6 +29,12 @@ public class TerminatorPreferences extends Preferences {
     public static final String INITIAL_COLUMN_COUNT = "initialColumnCount";
     public static final String INITIAL_ROW_COUNT = "initialRowCount";
     public static final String PALETTE = "palette";
+    /**
+     * The user's changes to palette colors and other colors programs use. See ColorOverrides.
+     * They're edited with the color dialogs rather than rows of their own in the preferences dialog.
+     */
+    public static final String PALETTE_OVERRIDES = "paletteOverrides";
+    public static final String COLOR_REMAPS = "colorRemaps";
     public static final String SCROLL_ON_KEY_PRESS = "scrollKey";
     public static final String SCROLL_ON_TTY_OUTPUT = "scrollTtyOutput";
     public static final String VISUAL_BELL = "visualBell";
@@ -121,6 +128,9 @@ public class TerminatorPreferences extends Preferences {
         addPreference("Appearance", ALPHA, Double.valueOf(1.0), "Terminal opacity");
         addPreference("Appearance", FONT, new Font(GuiUtilities.getMonospacedFontName(), Font.PLAIN, 12), "Font");
         addPreference("Appearance", PALETTE, Palettes.fromString("ANSI"), "Palette");
+        // No description, so no row of their own: the palette row's Customise... button edits them.
+        addPreference("Appearance", PALETTE_OVERRIDES, "", null);
+        addPreference("Appearance", COLOR_REMAPS, "", null);
         
         // Defaults similar to most other modern terminals: black on white.
         addPreference("Appearance", BACKGROUND_COLOR, Color.WHITE, "Background");
@@ -261,7 +271,7 @@ public class TerminatorPreferences extends Preferences {
             return Palettes.fromString(valueString);
         }
         
-        public void addRow(FormPanel formPanel, final String key, final String description) {
+        public void addRow(final FormPanel formPanel, final String key, final String description) {
             final JComboBox<String> choices = new JComboBox<>();
             for (String paletteName : Palettes.names()) {
                 choices.addItem(paletteName);
@@ -272,7 +282,19 @@ public class TerminatorPreferences extends Preferences {
                     put(key, decode((String) choices.getSelectedItem()));
                 }
             });
-            formPanel.addRow(description + ":", choices);
+            
+            // Customizes whichever palette is chosen. The Preferences dialog's Save button saves the changes.
+            JButton customize = new JButton("Customize...");
+            customize.addActionListener(e -> {
+                Frame frame = (Frame) SwingUtilities.getAncestorOfClass(Frame.class, formPanel);
+                JTerminalPane terminal = (frame instanceof TerminatorFrame) ? ((TerminatorFrame) frame).getSelectedPane() : null;
+                PaletteCustomizeDialog.show(formPanel, (terminal != null) ? terminal.getTerminalView() : null, false);
+            });
+            
+            JPanel row = new JPanel(new BorderLayout(GuiUtilities.getComponentSpacing(), 0));
+            row.add(choices, BorderLayout.CENTER);
+            row.add(customize, BorderLayout.EAST);
+            formPanel.addRow(description + ":", row);
         }
     }
 }

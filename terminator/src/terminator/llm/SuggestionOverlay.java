@@ -1,16 +1,25 @@
 package terminator.llm;
 
+import e.util.*;
 import java.awt.*;
 import java.awt.datatransfer.*;
+import java.awt.event.*;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.*;
 import javax.swing.*;
 import javax.swing.border.*;
 import javax.swing.text.*;
 import terminator.*;
 
 /**
- * The small panel in the top-right corner of a terminal that shows a suggestion's progress and text.
- * None of its components take keyboard focus, so typing always goes to the terminal. It stays open until
- * the user closes it (see LlmSuggestController), so it can be read while working. See section 8 of the plan.
+ * The small panel in the top-right corner of a terminal that shows a suggestion's progress and text,
+ * with a "Request" row at the bottom showing what was asked. It stays open until the user closes it
+ * (see LlmSuggestController), so it can be read while working. See section 8 of the plan.
+ *
+ * The request box is the one component that takes keyboard focus, and only while the user is editing a
+ * request; the rest of the time typing goes to the terminal. Focus is handed back by the returnFocus
+ * action whenever editing ends.
  */
 public final class SuggestionOverlay extends JPanel {
     private static final int MARGIN = 12;
@@ -24,10 +33,28 @@ public final class SuggestionOverlay extends JPanel {
     private final JButton insertButton = new JButton("Insert");
     private final JButton closeButton = new JButton("\u00d7");
     private final JPanel header = new JPanel(new BorderLayout(PADDING, 0));
-    private final JLabel hint = new JLabel("Esc to close");
+    private final JLabel hint = new JLabel(CLOSE_HINT);
     private String copyText = "";
     private Color background = Color.WHITE;
     private Color borderColor = Color.GRAY;
+    private Color textColor = Color.BLACK;
+    private Color dimColor = Color.GRAY;
+
+    // The "Request" row: what was asked, either shown as text with an Edit button, or in a box being typed into.
+    private static final String VIEW_CARD = "view";
+    private static final String EDIT_CARD = "edit";
+    private static final String CLOSE_HINT = "Esc to close";
+    private final JLabel requestCaption = new JLabel("Request:");
+    private final JLabel requestView = new JLabel();
+    private final JTextField requestField = new JTextField();
+    private final JButton requestButton = new JButton("Edit");
+    private final JPanel requestCards = new JPanel(new CardLayout());
+    private final JPanel requestRow = new JPanel(new BorderLayout(PADDING, 0));
+    private String requestText = "";
+    private boolean editingRequest = false;
+    private String hintBeforeEditing = CLOSE_HINT;
+    private Consumer<String> askAction = request -> {};
+    private Runnable returnFocusAction = () -> {};
 
     public SuggestionOverlay() {
         super(new BorderLayout(0, PADDING / 2));
@@ -69,21 +96,82 @@ public final class SuggestionOverlay extends JPanel {
         footer.add(buttons, BorderLayout.WEST);
         footer.add(hint, BorderLayout.EAST);
 
+        initRequestRow();
+
+        // The request row and the footer share the bottom, so layoutWithin's chrome height covers both.
+        JPanel bottom = new JPanel(new BorderLayout(0, PADDING / 2));
+        bottom.setOpaque(false);
+        bottom.add(requestRow, BorderLayout.NORTH);
+        bottom.add(footer, BorderLayout.SOUTH);
+
         add(header, BorderLayout.NORTH);
         add(bodyScrollPane, BorderLayout.CENTER);
-        add(footer, BorderLayout.SOUTH);
+        add(bottom, BorderLayout.SOUTH);
 
-        for (Component component : new Component[] { this, header, status, closeButton, body, bodyScrollPane, bodyScrollPane.getViewport(), bodyScrollPane.getVerticalScrollBar(), copyButton, insertButton, hint, buttons, footer }) {
+        // Everything but the request box stays unfocusable, so typing goes to the terminal.
+        for (Component component : new Component[] { this, header, status, closeButton, body, bodyScrollPane, bodyScrollPane.getViewport(), bodyScrollPane.getVerticalScrollBar(), copyButton, insertButton, hint, buttons, footer, bottom, requestRow, requestCards, requestCaption, requestView, requestButton }) {
             component.setFocusable(false);
         }
     }
 
+    private void initRequestRow() {
+        requestView.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent event) {
+                editRequest(currentRequest());
+            }
+        });
+
+        // Tab would otherwise move the focus rather than reaching the key binding below.
+        requestField.setFocusTraversalKeysEnabled(false);
+        requestField.addActionListener(event -> submitRequest());
+        ComponentUtilities.initKeyBinding(requestField, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), new OverlayAction("cancel-request", this::cancelEditing));
+        ComponentUtilities.initKeyBinding(requestField, KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), new OverlayAction("leave-request", this::cancelEditing));
+
+        requestButton.addActionListener(event -> {
+            if (editingRequest) {
+                submitRequest();
+            } else {
+                editRequest(currentRequest());
+            }
+        });
+
+        requestCards.setOpaque(false);
+        requestCards.add(requestView, VIEW_CARD);
+        requestCards.add(requestField, EDIT_CARD);
+
+        requestRow.setOpaque(false);
+        requestRow.add(requestCaption, BorderLayout.WEST);
+        requestRow.add(requestCards, BorderLayout.CENTER);
+        requestRow.add(requestButton, BorderLayout.EAST);
+        showRequest("");
+    }
+
+    private static final class OverlayAction extends AbstractAction {
+        private final Runnable action;
+
+        private OverlayAction(String name, Runnable action) {
+            super(name);
+            this.action = action;
+        }
+
+        public void actionPerformed(ActionEvent event) {
+            action.run();
+        }
+    }
+
     /**
-     * Sets what the close and Insert buttons do.
+     * Sets what the overlay's buttons do.
+     *
+     * @param close the close button and Esc
+     * @param insert the Insert button
+     * @param ask asks the LLM the request the user has typed
+     * @param returnFocus gives the keyboard focus back to the terminal when the user has finished typing a request
      */
-    public void setActions(Runnable close, Runnable insert) {
+    public void setActions(Runnable close, Runnable insert, Consumer<String> ask, Runnable returnFocus) {
         closeButton.addActionListener(event -> close.run());
         insertButton.addActionListener(event -> insert.run());
+        askAction = ask;
+        returnFocusAction = returnFocus;
     }
 
     /**
@@ -98,16 +186,131 @@ public final class SuggestionOverlay extends JPanel {
      * Shows the overlay, empty, with the given status, styled to match the terminal.
      */
     public void start(String statusText, Font terminalFont, int fontPercent) {
+        reset(terminalFont, fontPercent);
+        showRequest("");
+        setStatus(statusText);
+        relayout();
+    }
+
+    /**
+     * Opens the overlay with the request box ready to be typed into, without sending anything. An answer
+     * that's already showing is left alone, so a follow-up request can be typed while reading it.
+     */
+    public void startRequestEntry(Font terminalFont, int fontPercent, String initialRequest) {
+        if (!isVisible()) {
+            reset(terminalFont, fontPercent);
+            setStatus("Ask the LLM");
+        }
+        editRequest(initialRequest);
+        relayout();
+    }
+
+    private void reset(Font terminalFont, int fontPercent) {
         applyStyle(terminalFont, fontPercent);
         body.setText("");
         copyText = "";
         body.setForeground(foreground());
         copyButton.setEnabled(false);
         insertButton.setVisible(false);
-        setHint("Esc to close");
-        setStatus(statusText);
+        setHint(CLOSE_HINT);
         setVisible(true);
+    }
+
+    /**
+     * Shows the request the answer is for, with an Edit button. A blank request means there wasn't one:
+     * the model was left to work out what would help from what's on the screen.
+     */
+    public void showRequest(String request) {
+        boolean wasEditing = editingRequest;
+        editingRequest = false;
+        requestText = Objects.requireNonNullElse(request, "").strip();
+        requestView.setText(requestText.isEmpty() ? "(worked out from the terminal)" : requestText);
+        requestView.setToolTipText(requestText.isEmpty() ? "Click to ask something of your own" : requestText);
+        requestField.setText(requestText);
+        requestButton.setText("Edit");
+        requestButton.setToolTipText("Change the request and ask again");
+        updateRequestColors();
+        ((CardLayout) requestCards.getLayout()).show(requestCards, VIEW_CARD);
         relayout();
+        if (wasEditing) {
+            returnFocusAction.run();
+        }
+    }
+
+    /**
+     * Puts the request in a box for the user to change, and takes the keyboard focus so they can type.
+     */
+    public void editRequest(String initialRequest) {
+        if (!editingRequest) {
+            hintBeforeEditing = hint.getText();
+        }
+        editingRequest = true;
+        requestField.setText(Objects.requireNonNullElse(initialRequest, ""));
+        requestField.selectAll();
+        requestButton.setText("Ask");
+        requestButton.setToolTipText("Ask the LLM this request (Enter)");
+        setHint("Enter to ask \u00b7 Esc to cancel");
+        ((CardLayout) requestCards.getLayout()).show(requestCards, EDIT_CARD);
+        relayout();
+        // Once the box has been laid out, so clicking into it puts the caret where it was clicked.
+        SwingUtilities.invokeLater(requestField::requestFocusInWindow);
+    }
+
+    /**
+     * Shows a request worked out while a suggestion is in flight, unless the user has opened the box to
+     * type a new one, in which case what they're typing is left alone.
+     */
+    public void updateRequest(String request) {
+        if (!editingRequest) {
+            showRequest(request);
+        }
+    }
+
+    /**
+     * The request to start editing from: what's in the box, which is the last request typed there,
+     * or the one being shown if the box has never been used ("" if there's neither).
+     */
+    public String currentRequest() {
+        String typed = requestField.getText();
+        return typed.isBlank() ? requestText : typed;
+    }
+
+    /**
+     * The request the user is part-way through typing, if the box is open and isn't empty.
+     */
+    public Optional<String> pendingRequest() {
+        if (!editingRequest) {
+            return Optional.empty();
+        }
+        String request = requestField.getText().strip();
+        return request.isEmpty() ? Optional.empty() : Optional.of(request);
+    }
+
+    private void submitRequest() {
+        String request = requestField.getText().strip();
+        if (request.isEmpty()) {
+            cancelEditing();
+            return;
+        }
+        setHint(hintBeforeEditing);
+        // Hands the focus back before the request starts, so Tab inserts and Esc closes as usual.
+        showRequest(request);
+        askAction.accept(request);
+    }
+
+    private void cancelEditing() {
+        if (!editingRequest) {
+            return;
+        }
+        String draft = requestField.getText();
+        setHint(hintBeforeEditing);
+        showRequest(requestText);
+        // Keeps what was typed but not asked, so opening the box again carries on from there.
+        requestField.setText(draft);
+    }
+
+    private void updateRequestColors() {
+        requestView.setForeground(requestText.isEmpty() ? dimColor : textColor);
     }
 
     public void setStatus(String statusText) {
@@ -162,7 +365,7 @@ public final class SuggestionOverlay extends JPanel {
      */
     public void showNotInserted(SuggestionReply reply, String problem) {
         setStatus("Copied instead of inserting");
-        setHint("Esc to close");
+        setHint(CLOSE_HINT);
         insertButton.setVisible(false);
         body.setText(reply.displayText() + "\n\n(Not inserted because " + problem + ".)");
         relayout();
@@ -180,8 +383,13 @@ public final class SuggestionOverlay extends JPanel {
 
     public void close() {
         if (isVisible()) {
+            boolean wasEditing = editingRequest;
+            editingRequest = false;
             setVisible(false);
             relayout();
+            if (wasEditing) {
+                returnFocusAction.run();
+            }
         }
     }
 
@@ -195,7 +403,9 @@ public final class SuggestionOverlay extends JPanel {
         }
         int available = Math.max(0, parentWidth - rightInset - 2 * MARGIN);
         int charWidth = body.getFontMetrics(body.getFont()).charWidth('m');
-        int width = Math.min(available, Math.max(parentWidth / 2, 40 * charWidth));
+        // 40 columns is enough to read an answer in, but cramped for typing a request into.
+        int minimumColumns = editingRequest ? 60 : 40;
+        int width = Math.min(available, Math.max(parentWidth / 2, minimumColumns * charWidth));
 
         Insets insets = getInsets();
         int textWidth = Math.max(1, width - insets.left - insets.right - bodyScrollPane.getVerticalScrollBar().getPreferredSize().width);
@@ -246,15 +456,31 @@ public final class SuggestionOverlay extends JPanel {
         background = mix(terminalBackground, terminalForeground, 0.08, 242);
         borderColor = Terminator.getPreferences().getColor(TerminatorPreferences.SELECTION_COLOR);
 
+        textColor = terminalForeground;
+        dimColor = mix(terminalForeground, terminalBackground, 0.4, 255);
+
         body.setFont(font);
         hint.setFont(font);
         copyButton.setFont(font);
         insertButton.setFont(font);
+        requestButton.setFont(font);
+        requestCaption.setFont(font.deriveFont(Font.BOLD));
+        requestCaption.setForeground(dimColor);
+        requestView.setFont(font);
+        requestField.setFont(font);
+        requestField.setOpaque(true);
+        requestField.setBackground(terminalBackground);
+        requestField.setForeground(terminalForeground);
+        requestField.setCaretColor(terminalForeground);
+        requestField.setSelectionColor(borderColor);
+        requestField.setSelectedTextColor(terminalForeground);
+        requestField.setBorder(new CompoundBorder(new LineBorder(borderColor, 1, true), new EmptyBorder(1, 4, 1, 4)));
+        updateRequestColors();
         status.setFont(font.deriveFont(Font.BOLD));
         status.setForeground(terminalForeground);
         closeButton.setFont(font.deriveFont(Font.BOLD, size * 1.2f));
         closeButton.setForeground(terminalForeground);
-        hint.setForeground(mix(terminalForeground, terminalBackground, 0.4, 255));
+        hint.setForeground(dimColor);
         body.setSelectionColor(borderColor);
     }
 

@@ -10,8 +10,8 @@ OpenAI-compatible API, because terminals are full of sensitive information.
 
 ## Privacy
 
-- **Nothing is sent unless you ask.** A request is only made when you press the Suggest shortcut, and only
-  if "Enable LLM suggestions" is on in Preferences. It's off by default.
+- **Nothing is sent unless you ask.** A request is only made when you press the Suggest shortcut, or type
+  a request and press Enter, and only if "Enable LLM suggestions" is on in Preferences. It's off by default.
 - **Local and private networks only**, unless you turn on "Allow endpoints outside local and private
   networks". The endpoint's host must resolve to loopback, a private (RFC 1918) address, link-local, a
   Tailscale-style 100.64/10 address, or an IPv6 unique local address. No proxy is used for these endpoints,
@@ -54,9 +54,13 @@ appears in the top-right corner of the terminal and the answer streams into it.
 
   `#`, `--` and `//` are recognised straight away (see "Comment markers" in Preferences). Other styles,
   such as `'` in PowerShell, or plain words, are usually recognised by the classifier (below).
-- **Don't ask anything**: just press the shortcut. After a failed command you'll get a diagnosis and a
-  fix; with an error in a log you're viewing, an explanation of it; otherwise, an explanation of what's on
-  screen, such as what the source code in your editor does or what a diff changes.
+- **Ask something without typing at the prompt**: press **Ctrl+Cmd+R** on Mac OS, or **Ctrl+Shift+R**
+  elsewhere (also Edit > LLM > Ask...). The panel's Request box opens for you to type in, and **Enter**
+  asks. This is the way to ask while a full-screen program such as an editor or `less` is running, or
+  without disturbing a command line you've already typed.
+- **Don't ask anything**: just press the Suggest shortcut. After a failed command you'll get a diagnosis
+  and a fix; with an error in a log you're viewing, an explanation of it; otherwise, an explanation of
+  what's on screen, such as what the source code in your editor does or what a diff changes.
 - **Focus on part of the terminal**: select it first. Only the selected text is sent, instead of the whole
   terminal and its scrollback, so the model concentrates on what you picked. A request typed at the prompt
   still counts. Clear the selection (click in the terminal) to send everything again.
@@ -67,6 +71,11 @@ appears in the top-right corner of the terminal and the answer streams into it.
 
 In the panel:
 
+- The **Request** row at the bottom shows what's being answered, whether you typed it or it was worked
+  out from the terminal. **Edit** (or clicking the request) puts it in a box to change and ask again, so
+  you can refine a question without retyping it. While you're typing there, keystrokes go to the box
+  rather than the terminal: **Enter** asks, and **Esc** or **Tab** goes back to the terminal, keeping
+  what you typed for next time.
 - The panel stays open, and any request carries on, while you type, scroll or switch windows or tabs.
   **Esc** or the **×** button closes it (and cancels a request in flight), and starting another suggestion
   replaces it.
@@ -79,13 +88,14 @@ In the panel:
 
 ### How the answer is chosen
 
-When you've typed a request, the model answers it directly. Otherwise it takes two steps: a
+When you've typed a request, in the Request box or at the prompt, the model answers it directly.
+Otherwise it takes two steps: a
 **classifier** first decides what kind of help you most likely need, then a prompt written for that kind
 of help produces the answer. The bundled kinds (scenarios) are:
 
 | Scenario | Chosen when | The answer |
 |---|---|---|
-| `explicit-request` | you typed a question or instruction on the prompt line | answers it, often with a command |
+| `explicit-request` | you typed a question or instruction, in the Request box or on the prompt line | answers it, often with a command |
 | `command-error` | a command you just ran failed | the likely cause and a fix |
 | `log-error` | an error is visible in a log or output you're viewing | what it means and what to check |
 | `explain` | anything else, or when it's unclear | an explanation of what's on screen |
