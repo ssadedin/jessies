@@ -3,7 +3,9 @@ package terminator.terminal.escape;
 import e.util.*;
 import java.awt.Color;
 import java.awt.Toolkit;
+import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.StringSelection;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 import terminator.*;
@@ -25,6 +27,7 @@ public class XTermEscapeAction implements TerminalAction {
         this.control = control;
         
         // Trim off the initial ']', and the terminating BEL character (if present).
+        // An ESC-backslash (ST) terminator never reaches us: TerminalControl consumes it.
         if (sequence.charAt(sequence.length() - 1) == '\007') {
             this.sequence = sequence.substring(1, sequence.length() - 1);
         } else {
@@ -41,6 +44,7 @@ public class XTermEscapeAction implements TerminalAction {
      *       2 = change window title
      *      10 = get/set text foreground color
      *      11 = get/set text background color
+     *      52 = set clipboard
      * 
      * libvte supports arbitrary hyperlinks.
      * See https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda.
@@ -70,18 +74,51 @@ public class XTermEscapeAction implements TerminalAction {
                     }
                     break;
                 case 52:
-					if(!Terminator.getPreferences().getBoolean(TerminatorPreferences.ENABLE_TERMINAL_CLIPBOARD_ACCESS))
-						return;
-                	int lastSemiColon = sequence.lastIndexOf(';');
-                	if(lastSemiColon>sequence.length()-1)
-                		return;
-                	String base64 = sequence.substring(lastSemiColon+1, sequence.length()-1);
-                	String contents = new String(Base64.getDecoder().decode(base64.getBytes()));
-                	Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(contents), null);
-                	break;
+                    setClipboard(pt);
+                    return;
             }
         }
         Log.warn("Unsupported XTerm escape sequence \"" + StringUtilities.escapeForJava(sequence) + "\".");
+    }
+    
+    /**
+     * OSC 52: ESC ] 52 ; Pc ; Pd ST
+     * Pc names the selection(s) to set ("c" clipboard, "p" primary, "s" select; empty means "s0"),
+     * Pd is the base64-encoded data, or "?" to query (which we don't support, for security).
+     */
+    private void setClipboard(String pt) {
+        if (!Terminator.getPreferences().getBoolean(TerminatorPreferences.ENABLE_TERMINAL_CLIPBOARD_ACCESS)) {
+            return;
+        }
+        int semicolon = pt.indexOf(';');
+        if (semicolon == -1) {
+            Log.warn("Malformed OSC 52 sequence (no data parameter).");
+            return;
+        }
+        String targets = pt.substring(0, semicolon);
+        String data = pt.substring(semicolon + 1);
+        if (data.equals("?")) {
+            return;
+        }
+        String contents;
+        try {
+            // Be lenient about embedded whitespace and missing padding.
+            contents = new String(Base64.getMimeDecoder().decode(data), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ex) {
+            Log.warn("Failed to decode OSC 52 clipboard data.", ex);
+            return;
+        }
+        StringSelection selection = new StringSelection(contents);
+        Toolkit toolkit = Toolkit.getDefaultToolkit();
+        // Always set the clipboard: that's what users (and the programs sending this) expect,
+        // even when only the primary selection was asked for.
+        toolkit.getSystemClipboard().setContents(selection, null);
+        if (targets.isEmpty() || targets.indexOf('p') != -1 || targets.indexOf('s') != -1) {
+            Clipboard primary = toolkit.getSystemSelection(); // null on platforms without one, e.g. macOS.
+            if (primary != null) {
+                primary.setContents(selection, null);
+            }
+        }
     }
     
     @Override public String toString() {

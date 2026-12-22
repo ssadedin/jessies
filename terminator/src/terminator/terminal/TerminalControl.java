@@ -58,6 +58,9 @@ public class TerminalControl {
     private StringBuilder lineBuffer = new StringBuilder();
     
     private EscapeParser escapeParser;
+    // An OSC that was interrupted by ESC: if the next character is '\\', the pair is
+    // the ST (String Terminator) and the OSC is complete.
+    private EscapeParser oscAwaitingStringTerminator;
     
     // Buffer of TerminalActions to perform.
     private ArrayList<TerminalAction> terminalActions = new ArrayList<>();
@@ -375,12 +378,29 @@ public class TerminalControl {
         
         if (ch == Ascii.ESC) {
             flushLineBuffer();
-            // If the old escape sequence is interrupted; we start a new one.
+            oscAwaitingStringTerminator = null;
             if (escapeParser != null) {
-                Log.warn("Escape parser discarded with string \"" + escapeParser + "\"");
+                if (escapeParser.isIncompleteOsc()) {
+                    // Probably the start of an ESC \ (ST) terminator, which is how many
+                    // programs end OSC sequences (OSC 52 clipboard writes in particular).
+                    oscAwaitingStringTerminator = escapeParser;
+                } else {
+                    // If the old escape sequence is interrupted; we start a new one.
+                    Log.warn("Escape parser discarded with string \"" + escapeParser + "\"");
+                }
             }
             escapeParser = new EscapeParser();
             return;
+        }
+        if (oscAwaitingStringTerminator != null) {
+            EscapeParser osc = oscAwaitingStringTerminator;
+            oscAwaitingStringTerminator = null;
+            if (ch == '\\') {
+                escapeParser = null;
+                processEscape(osc);
+                return;
+            }
+            Log.warn("Escape parser discarded with string \"" + osc + "\"");
         }
         if (escapeParser != null && countsTowardsEscapeSequence(ch)) {
             escapeParser.addChar(ch);
@@ -481,6 +501,10 @@ public class TerminalControl {
     }
     
     public synchronized void processEscape() {
+        processEscape(escapeParser);
+    }
+    
+    private synchronized void processEscape(EscapeParser escapeParser) {
         if (DEBUG) {
             Log.warn("Processing escape sequence \"" + StringUtilities.escapeForJava(escapeParser.toString()) + "\"");
         }

@@ -14,7 +14,7 @@ G - process graphics.
 
 public class EscapeParser {
     private boolean isComplete = false;
-    private String sequence = "";
+    private final StringBuilder sequence = new StringBuilder();
 
     private SequenceRecognizer seqRecognizer;
     
@@ -32,7 +32,7 @@ public class EscapeParser {
     }
     
     public void addChar(char ch) {
-        sequence += ch;
+        sequence.append(ch);
         if (sequence.length() == 1) {
             seqRecognizer = SEQ_RECOGNIZERS.get(ch);
             if (seqRecognizer == null) {
@@ -46,22 +46,30 @@ public class EscapeParser {
         return isComplete;
     }
     
+    /**
+     * Returns true if we're part-way through an OSC (ESC ]) sequence, which may legitimately
+     * be terminated by ESC \ (ST) rather than BEL.
+     */
+    public boolean isIncompleteOsc() {
+        return !isComplete && sequence.length() > 0 && sequence.charAt(0) == ']';
+    }
+    
     public TerminalAction getAction(TerminalControl terminalControl) {
         //Log.warn("Getting action for ESC sequence \"" + StringUtilities.escapeForJava(sequence) + "\"");
-        return (seqRecognizer == null) ? null : seqRecognizer.getTerminalAction(terminalControl, sequence);
+        return (seqRecognizer == null) ? null : seqRecognizer.getTerminalAction(terminalControl, sequence.toString());
     }
     
     @Override public String toString() {
-        return sequence;
+        return sequence.toString();
     }
     
     private interface SequenceRecognizer {
-        public boolean isAtEnd(String sequence);
+        public boolean isAtEnd(CharSequence sequence);
         public TerminalAction getTerminalAction(TerminalControl terminalControl, String sequence);
     }
     
     private static class SingleCharSequenceRecognizer implements SequenceRecognizer {
-        public boolean isAtEnd(String sequence) {
+        public boolean isAtEnd(CharSequence sequence) {
             return (sequence.length() == 1);
         }
         
@@ -71,7 +79,7 @@ public class EscapeParser {
     }
     
     private static class TwoCharSequenceRecognizer implements SequenceRecognizer {
-        public boolean isAtEnd(String sequence) {
+        public boolean isAtEnd(CharSequence sequence) {
             return (sequence.length() == 2);
         }
         
@@ -81,7 +89,7 @@ public class EscapeParser {
     }
     
     private static class CSISequenceRecognizer implements SequenceRecognizer {
-        public boolean isAtEnd(String sequence) {
+        public boolean isAtEnd(CharSequence sequence) {
             // We don't need to check for sequence.length() == 0, since SequenceRecognizers are always
             // created after the first char has been read.
             if (sequence.length() == 1) {
@@ -99,7 +107,7 @@ public class EscapeParser {
     private static class XTermSequenceRecognizer implements SequenceRecognizer {
         private boolean isInInitialNumber = true;
 
-        public boolean isAtEnd(String sequence) {
+        public boolean isAtEnd(CharSequence sequence) {
             // We don't need to check for sequence.length() == 0, since SequenceRecognizers are always
             // created after the first char has been read.
             if (sequence.length() == 1) {
