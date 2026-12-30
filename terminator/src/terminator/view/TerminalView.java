@@ -85,17 +85,20 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
             // Used to check whether a drag has actually moved to a new character cell.
             private Location lastLocation;
             
-	    // mouseLocationInVisibleArea returns the location of the mouse within the current visible area.
-	    // This is *ONLY* for use in sending mouse control events to terminal programs.
-	    // If you use this function to determine the position of text in the TerminalModel,
-	    // it'll work only if you're not scrolled away from 0,0.
-            private Location mouseLocationInVisibleArea(MouseEvent e) {
-                Rectangle viewRect = getViewport().getViewRect();
-                Point p = e.getPoint();
+            // Returns the character cell the mouse is over, relative to the top left of the terminal's screen.
+            // This is *ONLY* for use in sending mouse control events to terminal programs.
+            // Use viewToModel to determine the position of text in the TerminalModel.
+            private Location mouseLocationOnScreen(MouseEvent e) {
                 Dimension charUnitSize = getCharUnitSize();
                 Insets insets = getInsets();
-                int lineIndex = (p.y - insets.top - viewRect.y) / charUnitSize.height;
-                int charIndex = (p.x - insets.left - viewRect.x) / charUnitSize.width;
+                // We can't work from the top of the viewport because that's not necessarily where the screen starts.
+                // Unless the viewport's height is an exact number of lines, part of a line of history shows above the screen.
+                int firstScreenLine = model.getFirstDisplayLine();
+                int lineIndex = (e.getY() - insets.top) / charUnitSize.height - firstScreenLine;
+                int charIndex = (e.getX() - insets.left) / charUnitSize.width;
+                // The mouse may be over the history or the border, or have been dragged outside the window.
+                lineIndex = Math.max(0, Math.min(lineIndex, model.getLineCount() - firstScreenLine - 1));
+                charIndex = Math.max(0, Math.min(charIndex, model.getWidth() - 1));
                 return new Location(lineIndex, charIndex);
             }
             
@@ -113,20 +116,20 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
             }
             @Override public void mousePressed(MouseEvent e) {
                 if (model.isMouseTrackingEnabled() && e.getButton() < 4) {
-                    terminalControl.sendSGR(e.getButton() - 1, mouseLocationInVisibleArea(e), 'M');
+                    terminalControl.sendSGR(e.getButton() - 1, mouseLocationOnScreen(e), 'M');
                     e.consume();
                 }
             }
             @Override public void mouseReleased(MouseEvent e) {
                 if (model.isMouseTrackingEnabled() && e.getButton() < 4) {
                     lastLocation = null;
-                    terminalControl.sendSGR(e.getButton() - 1, mouseLocationInVisibleArea(e), 'm');
+                    terminalControl.sendSGR(e.getButton() - 1, mouseLocationOnScreen(e), 'm');
                     e.consume();
                 }
             }
             @Override public void mouseDragged(MouseEvent e) {
                 if (model.isCellMotionMouseTrackingEnabled()) {
-                    Location l = mouseLocationInVisibleArea(e);
+                    Location l = mouseLocationOnScreen(e);
                     if (!l.equals(lastLocation)) {
                         // No button changed, so getButton returns 0 and we need to work it out ourselves.
                         int button = 0;
@@ -144,7 +147,7 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
 	        // This function deals not with sending terminal escape codes to describe mouse events,
 	        // but instead with showing URLs and allowing the user to click on them to open them in
 	        // a browser. As such, it needs the *real* location of the mouse (as in, within the terminal),
-	        // not the pointer location within the visible area, which is what the terminal program
+	        // not the pointer location on the terminal's screen, which is what the terminal program
 	        // understands.
                 Location location = viewToModel(e.getPoint());
                 if (location.equals(urlMouseLocation)) {
@@ -168,7 +171,7 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
             
             @Override public void mouseWheelMoved(MouseWheelEvent e) {
                 if (model.isMouseTrackingEnabled()) {
-                    terminalControl.sendSGR(e.getWheelRotation() < 0 ? 64 : 65, mouseLocationInVisibleArea(e), 'M');
+                    terminalControl.sendSGR(e.getWheelRotation() < 0 ? 64 : 65, mouseLocationOnScreen(e), 'M');
                     e.consume();
                 } else {
                     HorizontalScrollWheelListener.INSTANCE.mouseWheelMoved(e);
