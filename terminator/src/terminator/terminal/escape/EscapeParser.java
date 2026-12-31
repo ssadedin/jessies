@@ -46,6 +46,11 @@ public class EscapeParser {
         return isComplete;
     }
     
+    /** True before the first character after ESC has been added. */
+    public boolean isEmptySequence() {
+        return sequence.length() == 0;
+    }
+    
     /**
      * Returns true if we're part-way through an OSC (ESC ]) sequence, which may legitimately
      * be terminated by ESC \ (ST) rather than BEL.

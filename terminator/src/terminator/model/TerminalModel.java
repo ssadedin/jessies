@@ -6,6 +6,7 @@ import javax.swing.*;
 import e.util.*;
 import terminator.terminal.*;
 import terminator.view.*;
+import terminator.graphics.*;
 import terminator.*;
 
 public class TerminalModel {
@@ -22,6 +23,7 @@ public class TerminalModel {
     private ArrayList<Integer> tabPositions = new ArrayList<>();
     private int maxLineWidth = width;
     private int flushes = 0;
+    private final GraphicsStore graphicsStore = new GraphicsStore();
     
     // Used for reducing the number of lines changed events sent up to the view.
     private int firstLineChanged;
@@ -343,6 +345,7 @@ public class TerminalModel {
     
     public void fullReset() {
         resetCursorPosition();
+        graphicsStore.clear();
         int firstLineToClear = getFirstDisplayLine();
         for (int i = 0; i < height; i++) {
             getTextLine(firstLineToClear + i).clear();
@@ -357,6 +360,14 @@ public class TerminalModel {
     
     public Dimension getCurrentSizeInChars() {
         return new Dimension(getMaxLineWidth(), getLineCount());
+    }
+    
+    public GraphicsStore getGraphicsStore() {
+        return graphicsStore;
+    }
+    
+    public Dimension getCellPixelSize() {
+        return view.getCharUnitSize();
     }
     
     public Location getCursorPosition() {

@@ -10,6 +10,7 @@ import javax.swing.event.*;
 import terminator.*;
 import terminator.model.*;
 import terminator.view.*;
+import terminator.graphics.*;
 import terminator.terminal.escape.*;
 
 /**
@@ -61,6 +62,10 @@ public class TerminalControl {
     // An OSC that was interrupted by ESC: if the next character is '\\', the pair is
     // the ST (String Terminator) and the OSC is complete.
     private EscapeParser oscAwaitingStringTerminator;
+    
+    private final GraphicsProtocol graphicsProtocol = new GraphicsProtocol();
+    private boolean graphicsApcAwaitingStringTerminator;
+    private final ApcLogFilter apcLogFilter = new ApcLogFilter();
     
     // Buffer of TerminalActions to perform.
     private ArrayList<TerminalAction> terminalActions = new ArrayList<>();
@@ -206,6 +211,9 @@ public class TerminalControl {
      */
     public void reset() {
         setAutomaticNewline(false);
+        graphicsProtocol.reset();
+        apcLogFilter.reset();
+        graphicsApcAwaitingStringTerminator = false;
         invokeCharacterSet(0);
         designateCharacterSet(0, 'B');
         designateCharacterSet(1, 'B');
@@ -323,7 +331,12 @@ public class TerminalControl {
             }
             processChar(ch);
         }
-        terminalLogWriter.append(buffer, size, sawNewline);
+        if (apcLogFilter.mightFilter(buffer, size)) {
+            String filtered = apcLogFilter.filter(buffer, size);
+            terminalLogWriter.append(filtered.toCharArray(), filtered.length(), sawNewline);
+        } else {
+            terminalLogWriter.append(buffer, size, sawNewline);
+        }
         flushLineBuffer();
         flushTerminalActions();
         fireChangeListeners();
@@ -376,6 +389,24 @@ public class TerminalControl {
             }
         }
         
+        if (graphicsApcAwaitingStringTerminator) {
+            graphicsApcAwaitingStringTerminator = false;
+            if (ch == '\\') {
+                finishGraphicsApc();
+                return;
+            }
+            // The APC was interrupted rather than terminated with ST. Discard it.
+            graphicsProtocol.reset();
+        }
+        if (graphicsProtocol.isInApc()) {
+            if (ch == Ascii.ESC) {
+                graphicsApcAwaitingStringTerminator = true;
+                return;
+            }
+            graphicsProtocol.feed(ch);
+            return;
+        }
+        
         if (ch == Ascii.ESC) {
             flushLineBuffer();
             oscAwaitingStringTerminator = null;
@@ -401,6 +432,11 @@ public class TerminalControl {
                 return;
             }
             Log.warn("Escape parser discarded with string \"" + osc + "\"");
+        }
+        if (escapeParser != null && escapeParser.isEmptySequence() && ch == '_') {
+            escapeParser = null;
+            graphicsProtocol.startApc();
+            return;
         }
         if (escapeParser != null && countsTowardsEscapeSequence(ch)) {
             escapeParser.addChar(ch);
@@ -472,6 +508,13 @@ public class TerminalControl {
         
         // Conform to the stated claim that the model's always mutated in the AWT dispatch thread.
         terminalActions.add(new PlainTextAction(line));
+    }
+    
+    private void finishGraphicsApc() {
+        GraphicsOperation operation = graphicsProtocol.endApc();
+        if (operation != null) {
+            terminalActions.add(new GraphicsAction(this, operation));
+        }
     }
     
     public synchronized void processSpecialCharacter(final char ch) {
