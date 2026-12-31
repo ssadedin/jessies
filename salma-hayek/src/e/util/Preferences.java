@@ -61,6 +61,12 @@ public abstract class Preferences extends PreferenceGetter {
     
     // Non-null if the preferences dialog is currently showing.
     private FormBuilder form;
+
+    // While the preferences dialog is open, coalesce notifications from rapid typing so that
+    // listeners (which may rebuild menus and update every terminal) don't run on every keystroke.
+    private static final int CHANGE_NOTIFICATION_DELAY_MILLIS = 150;
+    private javax.swing.Timer changeNotificationTimer;
+    private boolean changeNotificationPending = false;
     
     public Preferences() {
         initHelpers();
@@ -85,9 +91,52 @@ public abstract class Preferences extends PreferenceGetter {
         listeners.remove(l);
     }
     
+    private boolean isDialogShowing() {
+        if (form == null) {
+            return false;
+        }
+        for (FormPanel panel : form.getFormPanels()) {
+            if (panel.isShowing()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void firePreferencesChanged() {
-        for (Listener l : listeners) {
+        if (isDialogShowing()) {
+            if (changeNotificationTimer == null) {
+                changeNotificationTimer = new javax.swing.Timer(CHANGE_NOTIFICATION_DELAY_MILLIS, e -> {
+                    changeNotificationPending = false;
+                    notifyPreferencesChanged();
+                });
+                changeNotificationTimer.setRepeats(false);
+            }
+            changeNotificationPending = true;
+            changeNotificationTimer.restart();
+            return;
+        }
+        cancelPendingChangeNotification();
+        notifyPreferencesChanged();
+    }
+
+    private void notifyPreferencesChanged() {
+        for (Listener l : new ArrayList<>(listeners)) {
             l.preferencesChanged();
+        }
+    }
+
+    private void cancelPendingChangeNotification() {
+        changeNotificationPending = false;
+        if (changeNotificationTimer != null) {
+            changeNotificationTimer.stop();
+        }
+    }
+
+    private void flushPendingChangeNotification() {
+        if (changeNotificationPending) {
+            cancelPendingChangeNotification();
+            notifyPreferencesChanged();
         }
     }
     
@@ -135,6 +184,9 @@ public abstract class Preferences extends PreferenceGetter {
         Object oldValue = preferences.get(key);
         if (oldValue != null && oldValue.getClass().isAssignableFrom(value.getClass()) == false) {
             throw new IllegalArgumentException("attempt to change value for key \"" + key + "\" from instance of " + oldValue.getClass() + " to " + value.getClass());
+        }
+        if (Objects.equals(oldValue, value)) {
+            return;
         }
         preferences.put(key, value);
         firePreferencesChanged();
@@ -248,6 +300,7 @@ public abstract class Preferences extends PreferenceGetter {
         // Save the preferences if the user hits "Save".
         form.getFormDialog().setAcceptCallable(new java.util.concurrent.Callable<Boolean>() {
             public Boolean call() {
+                flushPendingChangeNotification();
                 boolean saved = writeToDisk();
                 if (saved == false) {
                     SimpleDialog.showAlert(parent, "Couldn't save preferences.", "There was a problem writing preferences to \"" + getPreferencesFilename() + "\".");
@@ -261,8 +314,9 @@ public abstract class Preferences extends PreferenceGetter {
         // Restore the preferences if the user hits "Cancel".
         final HashMap<String, Object> initialPreferences = new HashMap<>(preferences);
         form.getFormDialog().setCancelRunnable(() -> {
+            cancelPendingChangeNotification();
             preferences = initialPreferences;
-            firePreferencesChanged();
+            notifyPreferencesChanged();
         });
         
         final JButton extraButton = getExtraButton();

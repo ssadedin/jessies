@@ -21,6 +21,8 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
     private final Color originalBackground = getBackground();
     
     private boolean settingAlpha = false;
+    private double currentAlpha = Double.NaN;
+    private Boolean menuBarUseAltAsMeta = null;
     
     private String windowName = null;
     
@@ -126,6 +128,14 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
      * This lets us update suggested keystrokes when the use-alt-as-meta option changes.
      */
     private void updateMenuBar() {
+        // The menu bar only depends on USE_ALT_AS_META, so don't rebuild it for every
+        // unrelated preference change (such as typing into a text field).
+        boolean useAltAsMeta = Terminator.getPreferences().getBoolean(TerminatorPreferences.USE_ALT_AS_META);
+        if (getJMenuBar() != null && menuBarUseAltAsMeta != null && useAltAsMeta == menuBarUseAltAsMeta) {
+            return;
+        }
+        menuBarUseAltAsMeta = useAltAsMeta;
+
         // Replace any existing menu bar.
         setJMenuBar(new TerminatorMenuBar());
         
@@ -435,6 +445,8 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
     @Override
     public void addNotify() {
         super.addNotify();
+        // Apply the alpha again now that we have a peer to apply it to.
+        currentAlpha = Double.NaN;
         updateTransparency();
     }
 
@@ -446,6 +458,10 @@ public class TerminatorFrame extends JFrame implements TerminalPaneHost {
     
     private void updateTransparency() {
         double alpha = Terminator.getPreferences().getDouble(TerminatorPreferences.ALPHA);
+        if (alpha == currentAlpha) {
+            return;
+        }
+        currentAlpha = alpha;
         settingAlpha = true;
         GuiUtilities.setFrameAlpha(this, alpha);
         settingAlpha = false;
