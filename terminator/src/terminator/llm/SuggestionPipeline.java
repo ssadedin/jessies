@@ -144,7 +144,7 @@ public final class SuggestionPipeline {
         warnings.addAll(choice.notes());
 
         String userContext = files.userContext().isEmpty() ? "(Nothing provided.)" : files.userContext();
-        int contextLength = files.userContext().length() + snapshot.workingContext().length();
+        int contextLength = files.userContext().length() + files.windowContext().length() + snapshot.workingContext().length();
         TerminalSnapshot trimmed = snapshot.withBudget(Math.max(settings.contextChars() - contextLength, Math.min(MINIMUM_SCREEN_BUDGET, settings.contextChars())));
 
         Redactor redactor = settings.redactSecrets() ? files.redactor() : null;
@@ -163,6 +163,10 @@ public final class SuggestionPipeline {
         // Blank unless the user typed the request in the overlay, so the template can say where it came from.
         variables.put("request_from_box", choice.requestSource() == RequestSource.BOX ? "yes" : "");
         variables.put("user_context", userContext);
+        // Window name and AGENTS.md context are blank unless the frame is named and the file exists,
+        // so templates can leave out the whole section with {{#window_context}}.
+        variables.put("window_name", files.windowName());
+        variables.put("window_context", files.windowContext());
         // Blank unless set, so templates can leave out the whole section with {{#working_context}}.
         variables.put("working_context", redact.apply(snapshot.workingContext()));
         variables.put("selection_only", snapshot.selectionOnly() ? "yes" : "");
@@ -303,6 +307,36 @@ public final class SuggestionPipeline {
         Assert.gt(screen.length(), 900);
     }
 
+    @Test private static void testWindowContextIsIncluded() {
+        PromptTemplates templates = PromptTemplates.fromSources(Map.of(
+                "general", "{{> _window-context}}\n---8<---\n{{window_name}}|{{window_context}}|{{screen}}",
+                "_window-context", "Window {{window_name}}:\n---\n{{window_context}}\n---"));
+        LlmFiles.Loaded files = new LlmFiles.Loaded(templates, Redactor.withBuiltInPatterns(), "", "deploy-box", "Deploying to staging.", List.of());
+        TerminalSnapshot snapshot = TerminalSnapshot.fromLines(List.of("$ ./deploy.sh"), "$ ./deploy.sh", 12, false, "", 80, 8000);
+        PreparedPrompt prompt = prepare(snapshot, testSettings(true, true), files, chooseWithoutClassifier(snapshot, testSettings(true, true)).get());
+        Assert.contains(prompt.system(), "Window deploy-box:\n---\nDeploying to staging.\n---");
+        Assert.equals(prompt.user(), "deploy-box|Deploying to staging.|$ ./deploy.sh");
+        Assert.equals(prompt.warnings(), List.of());
+    }
+
+    @Test private static void testWindowContextSharesTheBudget() {
+        StringBuilder longWindowContext = new StringBuilder();
+        for (int i = 0; i < 100; ++i) {
+            longWindowContext.append("window ");
+        }
+        LlmSettings settings = new LlmSettings(true, "e", "m", "m", Optional.empty(), 1400, true, false, false, List.of("#"), java.time.Duration.ofSeconds(1), 85, false);
+        ArrayList<String> lines = new ArrayList<>();
+        for (int i = 0; i < 200; ++i) {
+            lines.add("line " + i);
+        }
+        TerminalSnapshot snapshot = TerminalSnapshot.fromLines(lines, "line 199", 8, false, "", 80, settings.contextChars());
+        LlmFiles.Loaded files = new LlmFiles.Loaded(TEST_TEMPLATES, Redactor.withBuiltInPatterns(), "", "deploy-box", longWindowContext.toString().strip(), List.of());
+        PreparedPrompt prompt = prepare(snapshot, settings, files, chooseWithoutClassifier(snapshot, settings).get());
+        String screen = prompt.user().substring(prompt.user().indexOf(": ") + 2);
+        Assert.lt(screen.length(), 1000);
+        Assert.gt(screen.length(), 900);
+    }
+
     @Test private static void testBundledTemplatesRender() {
         Optional<Path> bundled = LlmFiles.bundledPromptsDirectory().filter(Files::isDirectory);
         if (bundled.isEmpty()) {
@@ -328,5 +362,18 @@ public final class SuggestionPipeline {
             Assert.equals(prompt.user().contains("{{"), false);
         }
         Assert.equals(prepare(snapshot, testSettings(true, true), files, chooseWithoutClassifier(snapshot, testSettings(true, true)).get()).warnings(), List.of());
+
+        // A named window's AGENTS.md is included in every prompt, including classification.
+        LlmFiles.Loaded withWindow = new LlmFiles.Loaded(templates, files.redactor(), "", "deploy-box", "Deploying to staging.", warnings);
+        String expected = "The user is working in a named terminal window deploy-box associated with a specific activity.";
+        PreparedPrompt withWindowClassification = prepareClassification(snapshot, testSettings(true, false), withWindow);
+        Assert.contains(withWindowClassification.system(), expected);
+        Assert.contains(withWindowClassification.system(), "Deploying to staging.");
+        for (PromptTemplates.Scenario scenario : templates.scenarios()) {
+            Choice choice = new Choice(scenario.templateName(), Optional.empty(), "fix the build", "#", RequestSource.INFERRED, List.of());
+            PreparedPrompt prompt = prepare(snapshot, testSettings(true, false), withWindow, choice);
+            Assert.contains(prompt.system(), expected);
+            Assert.contains(prompt.system(), "Deploying to staging.");
+        }
     }
 }

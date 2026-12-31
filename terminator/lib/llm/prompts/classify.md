@@ -1,4 +1,6 @@
 You look at the text in a user's terminal and decide what kind of help they most likely want. You reply with a single JSON object and nothing else.
+
+{{> _window-context}}
 ---8<---
 {{> _terminal}}
 {{^selection_only}}

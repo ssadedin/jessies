@@ -118,6 +118,7 @@ public final class LlmSuggestController {
             return;
         }
         TerminalSnapshot snapshot = captureSnapshot(settings);
+        String windowName = windowName();
         AtomicReference<Optional<RequestDetector.DetectedRequest>> detectedRequest = new AtomicReference<>(Optional.empty());
         tabMayInsert = true;
         overlay.start(snapshot.selectionOnly() ? "Reading the selection..." : "Reading the terminal...", font, settings.overlayFontPercent());
@@ -147,7 +148,7 @@ public final class LlmSuggestController {
                 EndpointGuard.check(settings.endpoint(), settings.allowNonLocalEndpoint()).ifPresent(problem -> {
                     throw new LlmException(problem);
                 });
-                LlmFiles.Loaded files = LlmFiles.load();
+                LlmFiles.Loaded files = LlmFiles.load(windowName);
                 OpenAiClient client = clientFor(settings);
 
                 // Pass 1, unless a request in the box or on the cursor line (or the settings) already decides the scenario.
@@ -453,16 +454,18 @@ public final class LlmSuggestController {
     public void previewRequest() {
         LlmSettings settings = LlmSettings.fromPreferences(Terminator.getPreferences());
         TerminalSnapshot snapshot = captureSnapshot(settings);
+        String windowName = windowName();
         Optional<String> boxRequest = overlay.pendingRequest();
         EXECUTOR.execute(() -> {
             String details;
             try {
                 Optional<String> endpointProblem = EndpointGuard.check(settings.endpoint(), settings.allowNonLocalEndpoint());
-                LlmFiles.Loaded files = LlmFiles.load();
+                LlmFiles.Loaded files = LlmFiles.load(windowName);
                 details = "Enabled: " + (settings.enabled() ? "yes" : "no (nothing will be sent)") + "\n"
                         + "Endpoint: " + settings.endpoint() + (endpointProblem.isPresent() ? "\n  BLOCKED: " + endpointProblem.get() : "") + "\n"
                         + "Terminal text: " + (snapshot.selectionOnly() ? "only the selection" : "the whole terminal (select text to send only that)") + "\n"
                         + "Working context: " + (snapshot.workingContext().isEmpty() ? "none (LLM > Set Working Context...)" : "set") + "\n"
+                        + "Window context: " + windowContextSummary(files) + "\n"
                         + "Request box: " + boxRequest.orElse("empty (the request is worked out from the terminal)") + "\n";
                 Optional<SuggestionPipeline.Choice> choice = SuggestionPipeline.chooseWithoutClassifier(snapshot, settings, boxRequest);
                 if (choice.isPresent()) {
@@ -511,6 +514,25 @@ public final class LlmSuggestController {
 
     private TerminalSnapshot captureSnapshot(LlmSettings settings) {
         return TerminalSnapshot.capture(pane.getTerminalView().getModel(), pane.getTerminalName(), pane.getSelectionHighlighter().getTabbedString(), workingContext, settings.contextChars());
+    }
+
+    /**
+     * The name assigned to this pane's frame with Set Window Name, or "" if it has none.
+     */
+    private String windowName() {
+        TerminatorFrame frame = (TerminatorFrame) SwingUtilities.getAncestorOfClass(TerminatorFrame.class, pane);
+        String name = (frame == null) ? null : frame.getWindowName();
+        return (name == null) ? "" : name;
+    }
+
+    private static String windowContextSummary(LlmFiles.Loaded files) {
+        if (files.windowName().isEmpty()) {
+            return "none (the window has no name)";
+        }
+        if (files.windowContext().isEmpty()) {
+            return "none (no AGENTS.md for window \"" + files.windowName() + "\")";
+        }
+        return "set from AGENTS.md for window \"" + files.windowName() + "\"";
     }
 
     private static synchronized OpenAiClient clientFor(LlmSettings settings) {

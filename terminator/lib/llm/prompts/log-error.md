@@ -6,6 +6,7 @@ status: Looking into the error
 {{> _system}}
 
 {{> _about-the-user}}
+{{> _window-context}}
 {{> _working-context}}
 ---8<---
 {{> _terminal}}

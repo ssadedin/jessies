@@ -18,8 +18,14 @@ public final class LlmFiles {
 
     /**
      * Everything read from disk for one request.
+     *
+     * @param windowName the named terminal window the request came from, or "" if the frame has no name
+     * @param windowContext the contents of ~/.terminator/llm/windows/<windowName>/AGENTS.md, or "" if there isn't one
      */
-    public record Loaded(PromptTemplates templates, Redactor redactor, String userContext, List<String> warnings) {
+    public record Loaded(PromptTemplates templates, Redactor redactor, String userContext, String windowName, String windowContext, List<String> warnings) {
+        public Loaded(PromptTemplates templates, Redactor redactor, String userContext, List<String> warnings) {
+            this(templates, redactor, userContext, "", "", warnings);
+        }
     }
 
     private LlmFiles() {
@@ -40,7 +46,14 @@ public final class LlmFiles {
     }
 
     public static Loaded load() {
-        return load(List.of());
+        return load(List.of(), "");
+    }
+
+    /**
+     * Loads the files for a request from the named terminal window, including its AGENTS.md if there is one.
+     */
+    public static Loaded load(String windowName) {
+        return load(List.of(), windowName);
     }
 
     /**
@@ -48,6 +61,14 @@ public final class LlmFiles {
      * bundled ones (for trying out prompt variants with PromptEval).
      */
     public static Loaded load(List<Path> extraTemplateDirectories) {
+        return load(extraTemplateDirectories, "");
+    }
+
+    /**
+     * Loads all the files for one request. If the frame is named, also reads the window-specific
+     * context from ~/.terminator/llm/windows/<name>/AGENTS.md.
+     */
+    public static Loaded load(List<Path> extraTemplateDirectories, String windowName) {
         ArrayList<String> warnings = new ArrayList<>();
         Path userDirectory = userDirectory();
         createStarterFilesIfMissing(userDirectory, warnings);
@@ -58,7 +79,25 @@ public final class LlmFiles {
         PromptTemplates templates = PromptTemplates.load(templateDirectories, warnings);
         Redactor redactor = Redactor.withUserPatterns(userDirectory.resolve("redact-patterns.txt"), warnings);
         String userContext = stripComments(readOptionalFile(userDirectory.resolve("context.md"), warnings));
-        return new Loaded(templates, redactor, userContext, List.copyOf(warnings));
+        String normalizedWindowName = Objects.requireNonNullElse(windowName, "").strip();
+        String windowContext = windowContextFile(normalizedWindowName)
+                .map(file -> stripComments(readOptionalFile(file, warnings)))
+                .orElse("");
+        return new Loaded(templates, redactor, userContext, normalizedWindowName, windowContext, List.copyOf(warnings));
+    }
+
+    /**
+     * Returns the AGENTS.md path for the named window, if the name is safe to use as a single directory name.
+     */
+    static Optional<Path> windowContextFile(String windowName) {
+        if (windowName == null || windowName.isBlank()) {
+            return Optional.empty();
+        }
+        String name = windowName.strip();
+        if (name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\")) {
+            return Optional.empty();
+        }
+        return Optional.of(userDirectory().resolve("windows").resolve(name).resolve("AGENTS.md"));
     }
 
     /**
@@ -144,6 +183,36 @@ public final class LlmFiles {
     @Test private static void testStripComments() {
         Assert.equals(stripComments(CONTEXT_STARTER), "");
         Assert.equals(stripComments("<!-- guidance -->\nI use zsh.\n<!-- more\nguidance -->\nServers run Rocky Linux."), "I use zsh.\n\nServers run Rocky Linux.");
+    }
+
+    @Test private static void testWindowContext() throws IOException {
+        String oldDotDirectory = System.getProperty("org.jessies.terminator.dotDirectory");
+        Path root = Files.createTempDirectory("terminator-llm-window-test");
+        try {
+            System.setProperty("org.jessies.terminator.dotDirectory", root.toString());
+            Path windowDirectory = Files.createDirectories(root.resolve("llm/windows/deploy-box"));
+            Files.writeString(windowDirectory.resolve("AGENTS.md"), "<!-- guidance -->\nDeploying to staging.\nDon't touch production.\n");
+
+            Loaded deploy = load(" deploy-box ");
+            Assert.equals(deploy.windowName(), "deploy-box");
+            Assert.equals(deploy.windowContext(), "Deploying to staging.\nDon't touch production.");
+
+            Assert.equals(load("other").windowContext(), "");
+            Assert.equals(load().windowName(), "");
+            Assert.equals(load("../deploy-box").windowContext(), "");
+            Assert.equals(windowContextFile("deploy-box"), Optional.of(windowDirectory.resolve("AGENTS.md")));
+        } finally {
+            if (oldDotDirectory == null) {
+                System.clearProperty("org.jessies.terminator.dotDirectory");
+            } else {
+                System.setProperty("org.jessies.terminator.dotDirectory", oldDotDirectory);
+            }
+            try (Stream<Path> paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.delete(path);
+                }
+            }
+        }
     }
 
     @Test private static void testStarterFiles() throws IOException {

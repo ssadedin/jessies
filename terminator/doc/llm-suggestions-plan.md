@@ -326,6 +326,7 @@ name replaces the bundled one.
 ```
 ~/.terminator/llm/
   context.md                 # user's general context, always included
+  windows/<name>/AGENTS.md   # context for a named terminal window, when present
   redact-patterns.txt        # extra regexes, one per line
   prompts/
     _system.md               # shared system prompt
@@ -368,7 +369,7 @@ can't inject placeholders.
 
 **Variables:** `{{screen}}`, `{{cursor_line}}`, `{{screen_kind}}`, `{{title}}`, `{{os}}`,
 `{{request}}` (explicit or inferred), `{{comment_marker}}`,
-`{{user_context}}`, `{{scenario}}`. **Partials:** `{{> name}}`. Rendering is
+`{{user_context}}`, `{{window_name}}`, `{{window_context}}`, `{{scenario}}`. **Partials:** `{{> name}}`. Rendering is
 a simple regex replacement with no template engine. Unknown variables are
 left in and logged in debug mode.
 

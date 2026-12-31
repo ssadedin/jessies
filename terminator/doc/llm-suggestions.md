@@ -68,6 +68,9 @@ appears in the top-right corner of the terminal and the answer streams into it.
   this pipeline from Slurm to AWS Batch", that's sent with every suggestion in that terminal. Each terminal
   has its own, it's only kept until the terminal is closed, and emptying it stops it being sent. Unlike
   `context.md` (below), it's redacted like the terminal text.
+- **Give a whole window context**: name the window with Edit > Set Window Name... (Alt+Shift+W) and put
+  the context for that activity in `~/.terminator/llm/windows/<name>/AGENTS.md`. Every terminal in that
+  window then sends it along with its requests.
 
 In the panel:
 
@@ -112,6 +115,12 @@ first time you use suggestions. Changes take effect on the next suggestion.
   what you work on, the operating systems of the machines you use, where data lives, and tools you prefer.
   Anything inside `<!-- -->` comments isn't sent. It isn't redacted, so don't put secrets in it, and keep
   it short, since it uses part of the context budget.
+- **`windows/<name>/AGENTS.md`**: context for a named terminal window. Give a window a name with
+  Edit > Set Window Name... (Alt+Shift+W), then put the context for that activity in
+  `~/.terminator/llm/windows/<name>/AGENTS.md`. Requests from any terminal in that window include it in the
+  prompt (including the classifier pass) as window-specific context. As with `context.md`, anything inside
+  `<!-- -->` comments isn't sent, it isn't redacted, and it uses part of the context budget. Changes take
+  effect on the next request.
 - **`redact-patterns.txt`**: extra Java regular expressions to redact, one per line. A pattern with a group
   named `secret`, such as `customer_id=(?<secret>\d+)`, has only that group replaced.
 - **`prompts/`**: your own prompt templates, described next.
@@ -144,13 +153,14 @@ A template is a Markdown file with optional front matter:
 - `{{name}}` is replaced by a variable: `screen` (the terminal text, redacted), `cursor_line`,
   `screen_kind` (a shell session or a full-screen application), `title` (the terminal title), `os` (the
   local operating system), `request` (what the user asked for or seems to need), `comment_marker`,
-  `user_context` (from `context.md`), `working_context` (from Set Working Context, or empty),
+  `user_context` (from `context.md`), `window_name` (the named window, or empty), `window_context`
+  (from `windows/<name>/AGENTS.md`, or empty), `working_context` (from Set Working Context, or empty),
   `selection_only` (`yes` when `screen` is just the selected text, otherwise empty) and `scenario`. The
   classifier template also gets `scenarios`. Unknown variables are left as they are and reported by
   Preview Request.
 - `{{#name}}...{{/name}}` is only included when the variable isn't empty, and `{{^name}}...{{/name}}` only
-  when it is. The bundled `_working-context.md` uses this to leave out its section when no working context
-  is set. A tag on a line of its own takes its line break with it.
+  when it is. The bundled `_working-context.md` and `_window-context.md` use this to leave out their
+  sections when no context is set. A tag on a line of its own takes its line break with it.
 - **A template with `scenario:` front matter is a scenario the classifier can choose**, using its
   `description`, so you can add your own, for example one for Kubernetes output or for your lab's pipeline
   logs. Make the description specific. `status` is what the panel shows while answering.
