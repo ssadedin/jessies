@@ -529,7 +529,7 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
         }
         TextLine line = model.getDisplayTextLine(location.getLineIndex());
         int offset = location.getCharOffset();
-        if (offset > 0 && getFontMetrics(getFont()).stringWidth(line.getString().substring(0, offset)) > point.x - getInsets().left) {
+        if (offset > 0 && offset * getCharUnitSize().width > point.x - getInsets().left) {
             --offset;
         }
         return (offset < line.length()) ? new Location(location.getLineIndex(), offset) : null;
@@ -537,7 +537,8 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
     
     public Location viewToModel(Point point, boolean blockMode) {
         Insets insets = getInsets();
-        int lineIndex = (point.y - insets.top) / getCharUnitSize().height;
+        Dimension charUnitSize = getCharUnitSize();
+        int lineIndex = (point.y - insets.top) / charUnitSize.height;
         String modelLine = "";
         // In line mode, if the line index is off the top or bottom, we leave charOffset = 0.
         // This makes it easier to select the whole first or last line.
@@ -548,18 +549,12 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
         } else {
             modelLine = model.getDisplayTextLine(lineIndex).getString();
         }
-        // In block mode, there may not be text at the point we want to calculate.
-        // We assume that W (see getCharUnitSize) doesn't have zero width.
-        // This does create very large strings & cause some GC but the measured
-        // performance impact is not prohibitive and only felt during
-        // block selection.  See:
-        // http://groups.google.com/group/terminator-users/browse_thread/thread/a71988c145e39cbb
-        String padding = blockMode ? StringUtilities.nCopies(Math.max(0, point.x - insets.left), 'W') : "";
-        String paddedModelLine = modelLine + padding;
-        char[] chars = paddedModelLine.toCharArray();
-        int charOffset = 0;
-        if (chars.length > 0) {
-            charOffset = GuiUtilities.getCharOffset(getFontMetrics(getFont()), 0, point.x - insets.left, chars);
+        // Text is rendered on a fixed character grid, so map pixels to cells directly
+        // rather than measuring the (possibly non-cell-width) glyphs.
+        int relativeX = point.x - insets.left;
+        int charOffset = relativeX <= 0 ? 0 : (relativeX + charUnitSize.width / 2) / charUnitSize.width;
+        if (!blockMode) {
+            charOffset = Math.min(charOffset, modelLine.length());
         }
         return new Location(lineIndex, charOffset);
     }
@@ -569,38 +564,12 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
         // 1. If the user sweeps a selection too far.
         // 2. If the user starts a new shell, types "man bash", and then clears the history; we move the cursor, and want to know the old cursor location to remove the cursor from, even though there's no longer any text there.
         // Rather than have special case code in each caller, simply return a reasonable result.
-        // Note that it's okay to have the empty string as the default here because we'll pad if necessary later in this method.
-        String line = "";
-        if (charCoords.getLineIndex() < model.getLineCount()) {
-            line = model.getDisplayTextLine(charCoords.getLineIndex()).getString();
-        }
-        
         final int offset = Math.max(0, charCoords.getCharOffset());
-        
-        String characterAtLocation;
-        if (line.length() == offset) {
-            // A very common case is where the location is one past the end of the line.
-            // We don't need to add a single space if we're just going to  pull it off again.
-            // This might not seem like much, but it can be costly if you've got very long lines.
-            characterAtLocation = " ";
-        } else {
-            // Pad the line if we need to.
-            final int desiredLength = offset + 1;
-            if (line.length() < desiredLength) {
-                final int charactersOfPaddingRequired = desiredLength - line.length();
-                line += StringUtilities.nCopies(charactersOfPaddingRequired, " ");
-            }
-            characterAtLocation = line.substring(offset, offset + 1);
-        }
-        
-        String lineBeforeOffset = line.substring(0, offset);
-        FontMetrics fontMetrics = getFontMetrics(getFont());
         Insets insets = getInsets();
-        final int x = insets.left + fontMetrics.stringWidth(lineBeforeOffset);
-        final int width = fontMetrics.stringWidth(characterAtLocation);
-        final int height = getCharUnitSize().height;
-        final int y = insets.top + charCoords.getLineIndex() * height;
-        return new Rectangle(x, y, width, height);
+        Dimension charUnitSize = getCharUnitSize();
+        final int x = insets.left + offset * charUnitSize.width;
+        final int y = insets.top + charCoords.getLineIndex() * charUnitSize.height;
+        return new Rectangle(x, y, charUnitSize.width, charUnitSize.height);
     }
     
     public Dimension getOptimalViewSize() {
@@ -1031,7 +1000,7 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
                     Style style = textLine.getStyleAt(start);
                     boolean isUrl = urlStart <= start && start < urlEnd;
                     boolean isFind = findStart <= start && start < findEnd;
-                    x += paintStyledText(g, metrics, text, style, x, baseline, isUrl, isFind);
+                    x += paintStyledText(g, metrics, text, style, x, baseline, isUrl, isFind, charUnitSize.width);
                 }
                 Color lineBG = textLine.getBackground().get();
                 if (x < maxX && !getBackground().equals(lineBG)) {
@@ -1044,20 +1013,13 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
                     int start = getLineStart(blockMode, selectionStart, selectionEnd, i);
                     int end = getLineEnd(blockMode, selectionStart, selectionEnd, i);
                     boolean toEnd = blockMode == false && selectionEnd.getLineIndex() != i;
-                    String paddedLine = textLine.getString();
-                    if (end > length) {
-                        final int charactersOfPaddingRequired = end - length;
-                        // See getCharUnitSize for the 'W'.
-                        paddedLine += StringUtilities.nCopies(charactersOfPaddingRequired, 'W');
-                    }
-
                     // FIXME: this is likely to want some tuning; in particular, we might need to distinguish between light-on-dark and dark-on-light color schemes.
                     Color selectionColor = Terminator.getPreferences().getColor(this.selectionColorSource);
                     g.setColor(new Color(selectionColor.getRed(), selectionColor.getGreen(), selectionColor.getBlue(), 128));
 
-                    x = insets.left + (start == 0 ? 0 : metrics.stringWidth(paddedLine.substring(0, start)));
+                    x = insets.left + start * charUnitSize.width;
                     int y = baseline - metrics.getMaxAscent() - metrics.getLeading();
-                    int w = toEnd ? maxX - x : metrics.stringWidth(paddedLine.substring(start, end));
+                    int w = toEnd ? maxX - x : (end - start) * charUnitSize.width;
                     int h = charUnitSize.height;
 
                     g.fillRect(x, y, w, h);
@@ -1142,7 +1104,7 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
     /**
      * Paints the text. Returns how many pixels wide the text was.
      */
-    private int paintStyledText(Graphics2D g, FontMetrics metrics, String text, Style style, int x, int y, boolean url, boolean isFind) {
+    private int paintStyledText(Graphics2D g, FontMetrics metrics, String text, Style style, int x, int y, boolean url, boolean isFind, int cellWidth) {
         Stopwatch.Timer timer = paintStyledTextStopwatch.start();
         try {
             Color foreground = isFind ? Color.BLACK : style.getForeground();
@@ -1159,7 +1121,11 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
                 foreground = background;
             }
             
-            int textWidth = metrics.stringWidth(text);
+            // Terminal cells are a fixed grid: every Java char occupies one cell.
+            // Some fallback glyphs (such as U+23BF '⎿') have a different natural
+            // advance width, so measure and draw against the grid, not the font's
+            // string width, otherwise everything after them on the line shifts.
+            int textWidth = text.length() * cellWidth;
             if (background.equals(getBackground()) == false) {
                 g.setColor(background);
                 int backgroundWidth = textWidth;
@@ -1189,7 +1155,7 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
             }
             
             g.setColor(foreground);
-            g.drawString(text, x, y);
+            drawTextOnGrid(g, metrics, text, x, y, cellWidth);
             
             if (previousFont != null) g.setFont(previousFont);
             
@@ -1199,6 +1165,38 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
         }
     }
     
+    /**
+     * Draws text so each code point starts on its terminal cell boundary.
+     * Most monospaced runs can still be drawn in one call; only runs where the
+     * font's natural advance disagrees with the character grid (or where glyphs
+     * shape together) are drawn cell by cell.
+     */
+    private void drawTextOnGrid(Graphics2D g, FontMetrics metrics, String text, int x, int y, int cellWidth) {
+        final int gridWidth = text.length() * cellWidth;
+        boolean gridAligned = metrics.stringWidth(text) == gridWidth;
+        if (gridAligned) {
+            for (int i = 0; i < text.length(); ) {
+                int codePoint = text.codePointAt(i);
+                int charCount = Character.charCount(codePoint);
+                if (codePoint > 0x7E && metrics.charWidth(codePoint) != charCount * cellWidth) {
+                    gridAligned = false;
+                    break;
+                }
+                i += charCount;
+            }
+        }
+        if (gridAligned) {
+            g.drawString(text, x, y);
+            return;
+        }
+        for (int i = 0; i < text.length(); ) {
+            int codePoint = text.codePointAt(i);
+            int charCount = Character.charCount(codePoint);
+            g.drawString(text.substring(i, i + charCount), x + i * cellWidth, y);
+            i += charCount;
+        }
+    }
+
     //
     // FocusListener interface.
     //
