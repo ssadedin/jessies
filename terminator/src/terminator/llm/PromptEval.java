@@ -163,7 +163,7 @@ public final class PromptEval {
             System.exit(1);
         }
 
-        LlmSettings settings = new LlmSettings(true, endpoint, model, classifierModel != null ? classifierModel : model, Optional.ofNullable(System.getenv("TERMINATOR_LLM_API_KEY")), contextChars, false, false, true, List.of("#", "--", "//"), Duration.ofMinutes(5), 85, false);
+        LlmSettings settings = new LlmSettings(true, endpoint, model, classifierModel != null ? classifierModel : model, Optional.ofNullable(System.getenv("TERMINATOR_LLM_API_KEY")), contextChars, false, false, true, List.of("#", "--", "//"), Duration.ofMinutes(5), 85, false, true);
         // The user's own templates, context and redaction patterns are used, so they can be tuned too.
         LlmFiles.Loaded files = LlmFiles.load(extraTemplates);
         files.warnings().forEach(warning -> System.out.println("Warning: " + warning));

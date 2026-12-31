@@ -20,6 +20,7 @@ OpenAI-compatible API, because terminals are full of sensitive information.
   URLs, and `KEY=value` pairs whose key mentions a password, secret, token or API key. You can add your own
   patterns (see below). Redaction is a safety net, not a guarantee.
 - **You can see exactly what would be sent**, without sending it, with Edit > LLM > Preview Request...
+- **Visible terminal images are included** when "Include visible terminal images" is on in Preferences. Images currently displayed on the visible screen are attached to the final LLM request as PNG data. They are not sent to the classifier pass, and if the endpoint/model rejects image input the request is retried once without images. Image data is never written to the debug log.
 - **Nothing is logged** unless you turn on "Log LLM requests and responses", which writes to
   `~/.terminator/llm/debug.log`, readable only by you.
 - **Nothing is run.** A suggested command is only ever put on the command line when you press Tab, and

@@ -183,18 +183,7 @@ public final class LlmSuggestController {
                     }
                 });
                 statusPrefix.set(SuggestionPipeline.statusFor(choice, files.templates()));
-                OpenAiClient.ChatCall call = client.streamChat(prompt.chatRequest(), text -> {
-                    synchronized (pendingText) {
-                        pendingText.append(text);
-                    }
-                });
-                register(call, requestGeneration);
-                call.result().whenComplete((text, failure) -> {
-                    if (settings.debugLog()) {
-                        LlmDebugLog.append("response", failure == null ? text : String.valueOf(failure));
-                    }
-                    GuiUtilities.invokeLater(() -> finish(requestGeneration, failure, snapshot, detectedRequest.get()));
-                });
+                streamFinalAnswer(client, prompt, settings, requestGeneration, pendingText, statusPrefix, snapshot, detectedRequest);
             } catch (LlmException | IllegalArgumentException ex) {
                 GuiUtilities.invokeLater(() -> finish(requestGeneration, ex, snapshot, Optional.empty()));
             } catch (RuntimeException ex) {
@@ -204,6 +193,32 @@ public final class LlmSuggestController {
         });
     }
 
+    private void streamFinalAnswer(OpenAiClient client, SuggestionPipeline.PreparedPrompt prompt, LlmSettings settings, int requestGeneration, StringBuilder pendingText, AtomicReference<String> statusPrefix, TerminalSnapshot snapshot, AtomicReference<Optional<RequestDetector.DetectedRequest>> detectedRequest) {
+        OpenAiClient.ChatCall call = client.streamChat(prompt.chatRequest(), text -> {
+            synchronized (pendingText) {
+                pendingText.append(text);
+            }
+        });
+        register(call, requestGeneration);
+        call.result().whenComplete((text, failure) -> {
+            if (failure != null && !prompt.images().isEmpty() && OpenAiClient.isImageInputRejection(failure)) {
+                if (settings.debugLog()) {
+                    LlmDebugLog.append("image input rejected; retrying without images", String.valueOf(failure));
+                }
+                statusPrefix.set("Retrying without images");
+                synchronized (pendingText) {
+                    pendingText.setLength(0);
+                }
+                streamFinalAnswer(client, prompt.withoutImages(), settings, requestGeneration, pendingText, statusPrefix, snapshot, detectedRequest);
+                return;
+            }
+            if (settings.debugLog()) {
+                LlmDebugLog.append("response", failure == null ? text : String.valueOf(failure));
+            }
+            GuiUtilities.invokeLater(() -> finish(requestGeneration, failure, snapshot, detectedRequest.get()));
+        });
+    }
+    
     /**
      * Returns whether suggestions are turned on, explaining that they aren't if they're not.
      */
@@ -464,6 +479,7 @@ public final class LlmSuggestController {
                 details = "Enabled: " + (settings.enabled() ? "yes" : "no (nothing will be sent)") + "\n"
                         + "Endpoint: " + settings.endpoint() + (endpointProblem.isPresent() ? "\n  BLOCKED: " + endpointProblem.get() : "") + "\n"
                         + "Terminal text: " + (snapshot.selectionOnly() ? "only the selection" : "the whole terminal (select text to send only that)") + "\n"
+                        + "Visible images: " + (settings.includeImages() ? snapshot.images().size() + " attached" : "disabled") + "\n"
                         + "Working context: " + (snapshot.workingContext().isEmpty() ? "none (LLM > Set Working Context...)" : "set") + "\n"
                         + "Window context: " + windowContextSummary(files) + "\n"
                         + "Request box: " + boxRequest.orElse("empty (the request is worked out from the terminal)") + "\n";
@@ -491,6 +507,9 @@ public final class LlmSuggestController {
         result.append("Request (").append(prompt.choice().requestSource()).append("): ").append(prompt.choice().requestText().isEmpty() ? "(none)" : prompt.choice().requestText()).append('\n');
         prompt.request().ifPresent(request -> result.append("Replaceable on the cursor line: ").append(request.marker()).append(' ').append(request.text()).append('\n'));
         result.append("Secrets redacted: ").append(prompt.redactionCount()).append('\n');
+        for (LlmImageEncoder.EncodedImage image : prompt.images()) {
+            result.append("Image: ").append(image.description()).append('\n');
+        }
         for (String warning : prompt.warnings()) {
             result.append("Warning: ").append(warning).append('\n');
         }
@@ -513,7 +532,7 @@ public final class LlmSuggestController {
     }
 
     private TerminalSnapshot captureSnapshot(LlmSettings settings) {
-        return TerminalSnapshot.capture(pane.getTerminalView().getModel(), pane.getTerminalName(), pane.getSelectionHighlighter().getTabbedString(), workingContext, settings.contextChars());
+        return TerminalSnapshot.capture(pane.getTerminalView().getModel(), pane.getTerminalView(), pane.getTerminalName(), pane.getSelectionHighlighter().getTabbedString(), workingContext, settings.contextChars(), settings.includeImages());
     }
 
     /**

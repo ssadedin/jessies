@@ -23,7 +23,8 @@ public record LlmSettings(
         List<String> commentMarkers,
         Duration timeout,
         int overlayFontPercent,
-        boolean debugLog) {
+        boolean debugLog,
+        boolean includeImages) {
 
     public static LlmSettings fromPreferences(PreferenceGetter preferences) {
         return fromPreferences(preferences, System.getenv());
@@ -45,7 +46,8 @@ public record LlmSettings(
                 parseCommentMarkers(preferences.getString(LLM_COMMENT_MARKERS)),
                 Duration.ofSeconds(preferences.getInt(LLM_TIMEOUT_SECONDS)),
                 preferences.getInt(LLM_OVERLAY_FONT_PERCENT),
-                preferences.getBoolean(LLM_DEBUG_LOG));
+                preferences.getBoolean(LLM_DEBUG_LOG),
+                preferences.getBoolean(LLM_INCLUDE_IMAGES));
     }
 
     /**
@@ -93,6 +95,7 @@ public record LlmSettings(
         values.put(LLM_TIMEOUT_SECONDS, 120);
         values.put(LLM_OVERLAY_FONT_PERCENT, 85);
         values.put(LLM_DEBUG_LOG, false);
+        values.put(LLM_INCLUDE_IMAGES, true);
         PreferenceGetter preferences = new PreferenceGetter() {
             @Override public Object get(String key) {
                 return values.get(key);
@@ -105,6 +108,7 @@ public record LlmSettings(
         Assert.equals(settings.apiKey(), Optional.of("sekrit"));
         Assert.equals(settings.timeout(), Duration.ofMinutes(2));
         Assert.equals(settings.isConfigured(), true);
+        Assert.equals(settings.includeImages(), true);
 
         Assert.equals(fromPreferences(preferences, Map.of()).apiKey(), Optional.empty());
         Assert.equals(fromPreferences(preferences, Map.of("MY_KEY", " ")).apiKey(), Optional.empty());

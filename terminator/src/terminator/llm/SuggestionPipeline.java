@@ -62,12 +62,25 @@ public final class SuggestionPipeline {
      * @param redactionCount how many secrets were redacted from the terminal text
      * @param warnings problems worth showing in a preview or debug log, such as unreadable files
      */
-    public record PreparedPrompt(String templateName, Choice choice, OpenAiClient.ChatRequest chatRequest, String system, String user, int redactionCount, List<String> warnings) {
+    public record PreparedPrompt(String templateName, Choice choice, OpenAiClient.ChatRequest chatRequest, String system, String user, int redactionCount, List<String> warnings, List<LlmImageEncoder.EncodedImage> images) {
         /**
          * The request a suggested command can replace, if any.
          */
         public Optional<DetectedRequest> request() {
             return choice.insertableRequest();
+        }
+        
+        /**
+         * The same request without attached images, for retrying against endpoints/models that reject them.
+         */
+        public PreparedPrompt withoutImages() {
+            ArrayList<OpenAiClient.Message> messages = new ArrayList<>();
+            if (!system.isEmpty()) {
+                messages.add(OpenAiClient.Message.system(system));
+            }
+            messages.add(OpenAiClient.Message.user(user));
+            OpenAiClient.ChatRequest textOnly = chatRequest.withMessages(List.copyOf(messages));
+            return new PreparedPrompt(templateName, choice, textOnly, system, user, redactionCount, warnings, List.of());
         }
     }
 
@@ -118,9 +131,9 @@ public final class SuggestionPipeline {
             scenarios.append("- \"").append(scenario.name()).append("\": ").append(scenario.description()).append('\n');
         }
         Choice placeholder = new Choice(CLASSIFY_TEMPLATE, Optional.empty(), "", "#", RequestSource.NONE, List.of());
-        PreparedPrompt prompt = render(CLASSIFY_TEMPLATE, snapshot, settings, files, placeholder, Map.of("scenarios", scenarios.toString().strip()), settings.classifierModel());
+        PreparedPrompt prompt = render(CLASSIFY_TEMPLATE, snapshot, settings, files, placeholder, Map.of("scenarios", scenarios.toString().strip()), settings.classifierModel(), false);
         OpenAiClient.ChatRequest chatRequest = prompt.chatRequest().withTemperature(0).withJsonResponse();
-        return new PreparedPrompt(prompt.templateName(), placeholder, chatRequest, prompt.system(), prompt.user(), prompt.redactionCount(), prompt.warnings());
+        return new PreparedPrompt(prompt.templateName(), placeholder, chatRequest, prompt.system(), prompt.user(), prompt.redactionCount(), prompt.warnings(), List.of());
     }
 
     /**
@@ -129,7 +142,7 @@ public final class SuggestionPipeline {
      * @throws IllegalArgumentException if the template is missing or broken
      */
     public static PreparedPrompt prepare(TerminalSnapshot snapshot, LlmSettings settings, LlmFiles.Loaded files, Choice choice) {
-        return render(choice.templateName(), snapshot, settings, files, choice, Map.of(), settings.model());
+        return render(choice.templateName(), snapshot, settings, files, choice, Map.of(), settings.model(), settings.includeImages());
     }
 
     /**
@@ -139,7 +152,7 @@ public final class SuggestionPipeline {
         return templates.template(choice.templateName()).map(template -> template.frontMatter().getOrDefault("status", "Answering")).orElse("Answering");
     }
 
-    private static PreparedPrompt render(String templateName, TerminalSnapshot snapshot, LlmSettings settings, LlmFiles.Loaded files, Choice choice, Map<String, String> extraVariables, String model) {
+    private static PreparedPrompt render(String templateName, TerminalSnapshot snapshot, LlmSettings settings, LlmFiles.Loaded files, Choice choice, Map<String, String> extraVariables, String model, boolean includeImages) {
         ArrayList<String> warnings = new ArrayList<>(files.warnings());
         warnings.addAll(choice.notes());
 
@@ -178,17 +191,47 @@ public final class SuggestionPipeline {
             warnings.add("Template \"" + templateName + "\" uses unknown variables: " + String.join(", ", rendered.unknownVariables()));
         }
 
+        List<LlmImageEncoder.EncodedImage> images = includeImages
+                ? LlmImageEncoder.encodeAll(snapshot.images(), warnings)
+                : List.of();
+        ArrayList<String> imageDataUrls = new ArrayList<>();
+        for (LlmImageEncoder.EncodedImage image : images) {
+            imageDataUrls.add(image.dataUrl());
+        }
         ArrayList<OpenAiClient.Message> messages = new ArrayList<>();
         if (!rendered.system().isEmpty()) {
             messages.add(OpenAiClient.Message.system(rendered.system()));
         }
-        messages.add(OpenAiClient.Message.user(rendered.user()));
+        messages.add(OpenAiClient.Message.userWithImages(rendered.user(), imageDataUrls));
         OpenAiClient.ChatRequest chatRequest = OpenAiClient.ChatRequest.of(model, messages);
-        return new PreparedPrompt(templateName, choice, chatRequest, rendered.system(), rendered.user(), screen.redactionCount(), List.copyOf(warnings));
+        return new PreparedPrompt(templateName, choice, chatRequest, rendered.system(), rendered.user(), screen.redactionCount(), List.copyOf(warnings), images);
     }
 
+    @Test private static void testVisibleImagesAttachOnlyToFinalPass() {
+        TerminalSnapshot base = TerminalSnapshot.fromLines(List.of("$ # what is this"), "$ # what is this", 16, false, "", 80, 8000);
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        TerminalSnapshot snapshot = base.withImages(List.of(new TerminalSnapshot.CapturedImage(image)));
+        LlmSettings settings = testSettings(true, false);
+        LlmFiles.Loaded files = new LlmFiles.Loaded(TEST_TEMPLATES, Redactor.withBuiltInPatterns(), "", List.of());
+        Choice choice = chooseWithoutClassifier(snapshot, settings).get();
+        
+        PreparedPrompt classification = prepareClassification(snapshot, settings, files);
+        Assert.equals(classification.images().size(), 0);
+        Assert.equals(OpenAiClient.toJson(classification.chatRequest()).contains("image_url"), false);
+        
+        PreparedPrompt prompt = prepare(snapshot, settings, files, choice);
+        Assert.equals(prompt.images().size(), 1);
+        Assert.contains(prompt.images().get(0).dataUrl(), "data:image/png;base64,");
+        Assert.contains(OpenAiClient.toJson(prompt.chatRequest()), "\"image_url\"");
+        
+        PreparedPrompt textOnly = prompt.withoutImages();
+        Assert.equals(textOnly.images().size(), 0);
+        Assert.equals(OpenAiClient.toJson(textOnly.chatRequest()).contains("image_url"), false);
+        Assert.equals(textOnly.chatRequest().messages(), List.of(OpenAiClient.Message.system(prompt.system()), OpenAiClient.Message.user(prompt.user())));
+    }
+    
     static LlmSettings testSettings(boolean redact, boolean skipClassification) {
-        return new LlmSettings(true, "http://localhost:11434/v1", "test-model", "small-model", Optional.empty(), 8000, skipClassification, false, redact, List.of("#", "--", "//"), java.time.Duration.ofSeconds(30), 85, false);
+        return new LlmSettings(true, "http://localhost:11434/v1", "test-model", "small-model", Optional.empty(), 8000, skipClassification, false, redact, List.of("#", "--", "//"), java.time.Duration.ofSeconds(30), 85, false, true);
     }
 
     private static final PromptTemplates TEST_TEMPLATES = PromptTemplates.fromSources(Map.of(
@@ -293,7 +336,7 @@ public final class SuggestionPipeline {
         for (int i = 0; i < 100; ++i) {
             longContext.append("context ");
         }
-        LlmSettings settings = new LlmSettings(true, "e", "m", "m", Optional.empty(), 1400, true, false, false, List.of("#"), java.time.Duration.ofSeconds(1), 85, false);
+        LlmSettings settings = new LlmSettings(true, "e", "m", "m", Optional.empty(), 1400, true, false, false, List.of("#"), java.time.Duration.ofSeconds(1), 85, false, true);
         ArrayList<String> lines = new ArrayList<>();
         for (int i = 0; i < 200; ++i) {
             lines.add("line " + i);
@@ -324,7 +367,7 @@ public final class SuggestionPipeline {
         for (int i = 0; i < 100; ++i) {
             longWindowContext.append("window ");
         }
-        LlmSettings settings = new LlmSettings(true, "e", "m", "m", Optional.empty(), 1400, true, false, false, List.of("#"), java.time.Duration.ofSeconds(1), 85, false);
+        LlmSettings settings = new LlmSettings(true, "e", "m", "m", Optional.empty(), 1400, true, false, false, List.of("#"), java.time.Duration.ofSeconds(1), 85, false, true);
         ArrayList<String> lines = new ArrayList<>();
         for (int i = 0; i < 200; ++i) {
             lines.add("line " + i);

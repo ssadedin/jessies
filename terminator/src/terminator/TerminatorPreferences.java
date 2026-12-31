@@ -87,6 +87,7 @@ public class TerminatorPreferences extends Preferences {
     public static final String LLM_TIMEOUT_SECONDS = "llmTimeoutSeconds";
     public static final String LLM_OVERLAY_FONT_PERCENT = "llmOverlayFontPercent";
     public static final String LLM_DEBUG_LOG = "llmDebugLog";
+    public static final String LLM_INCLUDE_IMAGES = "llmIncludeImages";
     
     private static final Color CREAM = new Color(0xfefaea);
     private static final Color LIGHT_BLUE = new Color(0xb3d4ff);
@@ -156,6 +157,7 @@ public class TerminatorPreferences extends Preferences {
         addPreference("LLM", LLM_TIMEOUT_SECONDS, Integer.valueOf(120), "Request timeout (seconds)");
         addPreference("LLM", LLM_OVERLAY_FONT_PERCENT, Integer.valueOf(85), "Suggestion font size (% of terminal font)");
         addPreference("LLM", LLM_DEBUG_LOG, Boolean.FALSE, "Log LLM requests and responses (debugging)");
+        addPreference("LLM", LLM_INCLUDE_IMAGES, Boolean.TRUE, "Include visible terminal images");
     }
     
     // Offer various preset color combinations.

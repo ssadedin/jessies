@@ -22,13 +22,39 @@ public final class OpenAiClient {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final int MAX_ERROR_BODY_CHARS = 4000;
 
-    public record Message(String role, String content) {
+    public record ImageUrl(String url) {
+    }
+
+    public record ContentPart(String type, String text, @SerializedName("image_url") ImageUrl imageUrl) {
+        public static ContentPart text(String text) {
+            return new ContentPart("text", text, null);
+        }
+
+        public static ContentPart image(String dataUrl) {
+            return new ContentPart("image_url", null, new ImageUrl(dataUrl));
+        }
+    }
+
+    public record Message(String role, Object content) {
         public static Message system(String content) {
             return new Message("system", content);
         }
 
         public static Message user(String content) {
             return new Message("user", content);
+        }
+
+        public static Message userWithImages(String content, List<String> imageDataUrls) {
+            if (imageDataUrls.isEmpty()) {
+                return user(content);
+            }
+            ArrayList<ContentPart> parts = new ArrayList<>();
+            parts.add(ContentPart.text(content));
+            parts.add(ContentPart.text("The visible terminal also shows the attached image" + (imageDataUrls.size() == 1 ? "" : "s") + "."));
+            for (String dataUrl : imageDataUrls) {
+                parts.add(ContentPart.image(dataUrl));
+            }
+            return new Message("user", List.copyOf(parts));
         }
     }
 
@@ -62,6 +88,10 @@ public final class OpenAiClient {
 
         public ChatRequest withoutResponseFormat() {
             return new ChatRequest(model, messages, temperature, maxTokens, null, stream);
+        }
+
+        public ChatRequest withMessages(List<Message> newMessages) {
+            return new ChatRequest(model, newMessages, temperature, maxTokens, responseFormat, stream);
         }
     }
 
@@ -143,6 +173,23 @@ public final class OpenAiClient {
 
     static String toJson(ChatRequest request) {
         return GSON.toJson(request);
+    }
+    
+    /**
+     * True if a request with image content failed because the endpoint/model does not
+     * accept images. Text-only retries should then be attempted once.
+     */
+    static boolean isImageInputRejection(Throwable failure) {
+        Throwable cause = (failure instanceof CompletionException && failure.getCause() != null) ? failure.getCause() : failure;
+        if (!(cause instanceof LlmException llmException)) {
+            return false;
+        }
+        int status = llmException.httpStatus().orElse(0);
+        if (status == 400 || status == 415 || status == 422) {
+            return true;
+        }
+        String message = llmException.getMessage() == null ? "" : llmException.getMessage().toLowerCase(Locale.ROOT);
+        return status >= 500 && (message.contains("image") || message.contains("vision") || message.contains("multimodal"));
     }
 
     /**
@@ -260,6 +307,15 @@ public final class OpenAiClient {
         Assert.equals(toJson(request.withTemperature(0).withMaxTokens(150).withJsonResponse()), "{\"model\":\"qwen3:8b\",\"messages\":[{\"role\":\"system\",\"content\":\"Be brief.\"},{\"role\":\"user\",\"content\":\"<b>'hi'</b>\"}],\"temperature\":0.0,\"max_tokens\":150,\"response_format\":{\"type\":\"json_object\"},\"stream\":true}");
     }
 
+    @Test private static void testMultimodalRequestJson() {
+        OpenAiClient.Message message = OpenAiClient.Message.userWithImages("What is this?", List.of("data:image/png;base64,AAAA"));
+        OpenAiClient.ChatRequest request = OpenAiClient.ChatRequest.of("vision-model", List.of(message));
+        Assert.equals(toJson(request), "{\"model\":\"vision-model\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"What is this?\"},{\"type\":\"text\",\"text\":\"The visible terminal also shows the attached image.\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,AAAA\"}}]}],\"stream\":true}");
+        Assert.equals(isImageInputRejection(new LlmException("unsupported", OptionalInt.of(400), null)), true);
+        Assert.equals(isImageInputRejection(new LlmException("unsupported", OptionalInt.of(422), null)), true);
+        Assert.equals(isImageInputRejection(new LlmException("model not found", OptionalInt.of(404), null)), false);
+    }
+    
     /**
      * A local server that behaves like an OpenAI-compatible endpoint, for testing the client end to end.
      */
