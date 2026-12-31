@@ -430,7 +430,14 @@ public class TerminalModel {
         boolean needsScroll = false;
         Dimension initialSize = getCurrentSizeInChars();
         for (TerminalAction action : actions) {
-            action.perform(this);
+            try {
+                action.perform(this);
+            } catch (Throwable th) {
+                // One bad escape sequence must not abort the rest of the batch or skip
+                // notifying the view: that leaves the model and screen permanently out
+                // of sync, which looks like old text bleeding through new output.
+                Log.warn("Problem performing " + action, th);
+            }
         }
         if (firstLineChanged != Integer.MAX_VALUE) {
             needsScroll = true;

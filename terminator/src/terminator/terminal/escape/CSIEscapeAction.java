@@ -61,7 +61,8 @@ public class CSIEscapeAction implements TerminalAction {
         case 'm': return "Set font, color, etc";
         case 'n': return "Device status report";
         case 'r': return "Restore DEC private modes or set scrolling region";
-        case 's': return "Save DEC private modes";
+        case 's': return "Save cursor or DEC private modes";
+        case 'u': return "Restore cursor or DEC private modes";
         case 't': return "Window manipulation";
         default: return "Unknown:" + lastChar;
         }
@@ -134,8 +135,8 @@ public class CSIEscapeAction implements TerminalAction {
             }
             break;
         case 'q':
-            if (sequence.charAt(sequence.length() - 2) == ' ') {
-                int style = Integer.parseInt(sequence.substring(1, sequence.length() - 2));
+            if (sequence.length() >= 2 && sequence.charAt(sequence.length() - 2) == ' ') {
+                int style = parseParameter(sequence.substring(1, sequence.length() - 2), 0);
                 model.setCursorStyle(style);
                 return true;
             } else {
@@ -149,7 +150,27 @@ public class CSIEscapeAction implements TerminalAction {
                 return setScrollingRegion(model, midSequence);
             }
         case 's':
-            return saveDecPrivateModes(midSequence);
+            if (midSequence.startsWith("?")) {
+                return saveDecPrivateModes(midSequence);
+            }
+            if (midSequence.isEmpty()) {
+                // Bare CSI s saves the cursor, like ESC 7.
+                model.saveCursor();
+                return true;
+            }
+            break;
+        case 'u':
+            if (midSequence.startsWith("?") || midSequence.startsWith(">") || midSequence.startsWith("<")) {
+                // Kitty keyboard protocol (CSI > flags u, CSI < u, CSI ? u).
+                // We don't implement it, but it must not be confused with cursor restore.
+                return true;
+            }
+            if (midSequence.isEmpty()) {
+                // Bare CSI u restores the cursor, like ESC 8.
+                model.restoreCursor();
+                return true;
+            }
+            break;
         case 't':
             return processWindowManipulation(model, midSequence);
         }
@@ -157,8 +178,31 @@ public class CSIEscapeAction implements TerminalAction {
         return false;
     }
     
+    /**
+     * Parses a single CSI parameter, returning defaultValue if it is absent or malformed.
+     * Terminals routinely omit parameters to mean "use the default" (e.g. CSI G means column 1),
+     * and throwing NumberFormatException here would abort processing of the whole batch of
+     * terminal actions, leaving the screen stale.
+     */
+    private static int parseParameter(String parameter, int defaultValue) {
+        if (parameter == null || parameter.isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            return Integer.parseInt(parameter);
+        } catch (NumberFormatException ex) {
+            return defaultValue;
+        }
+    }
+
+    /** Parses a CSI count parameter. As in xterm, an omitted or zero count means 1. */
+    private static int parseCount(String parameter, int defaultValue) {
+        int value = parseParameter(parameter, defaultValue);
+        return value <= 0 ? defaultValue : value;
+    }
+
     private boolean clearTabs(TerminalModel model, String seq) {
-        int clearType = seq.isEmpty() ? 0 : Integer.parseInt(seq);
+        int clearType = parseParameter(seq, 0);
         if (clearType == 0) {
             // Clear horizontal tab at current cursor position.
             model.removeTabAtCursor();
@@ -174,7 +218,7 @@ public class CSIEscapeAction implements TerminalAction {
     }
     
     private boolean deleteLines(TerminalModel model, String seq) {
-        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        int count = parseCount(seq, 1);
         for (int i = 0; i < count; i++) {
             model.deleteLine();
         }
@@ -182,13 +226,13 @@ public class CSIEscapeAction implements TerminalAction {
     }
     
     private boolean insertLines(TerminalModel model, String seq) {
-        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        int count = parseCount(seq, 1);
         model.insertLines(count);
         return true;
     }
     
     private boolean scrollRegion(TerminalModel model, String seq, boolean up) {
-        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        int count = parseCount(seq, 1);
         model.scrollRegion(count, up);
         return true;
     }
@@ -197,7 +241,11 @@ public class CSIEscapeAction implements TerminalAction {
         boolean isPrivateMode = seq.startsWith("?");
         String[] modes = (isPrivateMode ? seq.substring(1) : seq).split(";");
         for (String modeString : modes) {
-            int mode = Integer.parseInt(modeString);
+            int mode = parseParameter(modeString, -1);
+            if (mode == -1) {
+                Log.warn("Malformed mode in [" + StringUtilities.escapeForJava(seq) + (value ? 'h' : 'l'));
+                continue;
+            }
             if (isPrivateMode) {
                 switch (mode) {
                 case 3:
@@ -247,6 +295,11 @@ public class CSIEscapeAction implements TerminalAction {
                 case 2004:
                     model.setBracketedPasteMode(value);
                     break;
+                case 2026:
+                    // Synchronized output. We don't currently defer updates, but since we
+                    // process each batch of actions atomically on the EDT accepting the
+                    // mode is harmless and avoids warning on every frame from modern TUIs.
+                    break;
                 default:
                     Log.warn("Unknown private mode " + mode + " in [" + StringUtilities.escapeForJava(seq) + (value ? 'h' : 'l'));
                 }
@@ -277,12 +330,14 @@ public class CSIEscapeAction implements TerminalAction {
     }
     
     private boolean setScrollingRegion(TerminalModel model, String seq) {
-        int index = seq.indexOf(';');
-        if (index == -1) {
+        if (seq.isEmpty()) {
             model.setScrollingRegion(-1, -1);
-        } else {
-            model.setScrollingRegion(Integer.parseInt(seq.substring(0, index)), Integer.parseInt(seq.substring(index + 1)));
+            return true;
         }
+        String[] parameters = seq.split(";", -1);
+        int top = parameters.length > 0 ? parseParameter(parameters[0], -1) : -1;
+        int bottom = parameters.length > 1 ? parseParameter(parameters[1], -1) : -1;
+        model.setScrollingRegion(top <= 0 ? -1 : top, bottom <= 0 ? -1 : bottom);
         return true;
     }
     
@@ -300,31 +355,31 @@ public class CSIEscapeAction implements TerminalAction {
     }
     
     private boolean deleteCharacters(TerminalModel model, String seq) {
-        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        int count = parseCount(seq, 1);
         model.deleteCharacters(count);
         return true;
     }
     
     private boolean eraseCharacters(TerminalModel model, String seq) {
-        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        int count = parseCount(seq, 1);
         model.eraseCharacters(count);
         return true;
     }
     
     private boolean insertCharacters(TerminalModel model, String seq) {
-        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        int count = parseCount(seq, 1);
         model.insertCharacters(count);
         return true;
     }
     
     private boolean repeatPrecedingCharacter(TerminalModel model, String seq) {
-        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        int count = parseCount(seq, 1);
         model.repeatPrecedingCharacter(count);
         return true;
     }
     
     private boolean killLineContents(TerminalModel model, String seq) {
-        int type = seq.isEmpty() ? 0 : Integer.parseInt(seq);
+        int type = parseParameter(seq, 0);
         boolean fromStart = (type >= 1);
         boolean toEnd = (type != 1);
         model.killHorizontally(fromStart, toEnd);
@@ -332,7 +387,7 @@ public class CSIEscapeAction implements TerminalAction {
     }
     
     private boolean eraseInPage(TerminalModel model, String seq) {
-        int type = seq.isEmpty() ? 0 : Integer.parseInt(seq);
+        int type = parseParameter(seq, 0);
         boolean fromTop = (type >= 1);
         boolean toBottom = (type != 1);
         boolean clearGraphics = (type == 2 || type == 3);
@@ -341,7 +396,7 @@ public class CSIEscapeAction implements TerminalAction {
     }
     
     private boolean movePrevNextLine(TerminalModel model, String seq, char eOrF) {
-        int count = seq.isEmpty() ? 1 : Integer.parseInt(seq);
+        int count = parseCount(seq, 1);
         int line = model.getCursorPosition().getLineIndex();
         line += ((eOrF == 'E') ? 1 : -1) * count;
         model.setCursorPosition(1, line + 1);
@@ -349,29 +404,31 @@ public class CSIEscapeAction implements TerminalAction {
     }
     
     private boolean moveCursorRowTo(TerminalModel model, String seq) {
-        model.setCursorPosition(-1, Integer.parseInt(seq));
+        model.setCursorPosition(-1, parseCount(seq, 1));
         return true;
     }
     
     private boolean moveCursorColumnTo(TerminalModel model, String seq) {
-        model.setCursorPosition(Integer.parseInt(seq), -1);
+        model.setCursorPosition(parseCount(seq, 1), -1);
         return true;
     }
     
     private boolean moveCursorTo(TerminalModel model, String seq) {
         int x = 1;
         int y = 1;
-        int splitIndex = seq.indexOf(';');
-        if (splitIndex != -1) {
-            y = Integer.parseInt(seq.substring(0, splitIndex));
-            x = Integer.parseInt(seq.substring(splitIndex + 1));
+        if (!seq.isEmpty()) {
+            String[] parameters = seq.split(";", -1);
+            y = parseCount(parameters[0], 1);
+            if (parameters.length > 1) {
+                x = parseCount(parameters[1], 1);
+            }
         }
         model.setCursorPosition(x, y);
         return true;
     }
     
     private boolean moveCursor(TerminalModel model, String countString, int xDirection, int yDirection) {
-        int count = countString.isEmpty() ? 1 : Integer.parseInt(countString);
+        int count = parseCount(countString, 1);
         if (xDirection != 0) {
             model.moveCursorHorizontally(xDirection * count);
         }
@@ -410,7 +467,7 @@ public class CSIEscapeAction implements TerminalAction {
     }
     
     private boolean processDeviceStatusReport(TerminalModel model, String sequence) {
-        switch (Integer.parseInt(sequence)) {
+        switch (parseParameter(sequence, 0)) {
         case 5:
             control.sendUtf8String(Ascii.ESC + "[0n");
             return true;
@@ -430,10 +487,15 @@ public class CSIEscapeAction implements TerminalAction {
     // If there are no more chunks, returns 0.
     private int nextInt(Iterator<String> chunks) {
         final String chunk = chunks.hasNext() ? chunks.next() : "";
-        return chunk.isEmpty() ? 0 : Integer.parseInt(chunk);
+        return parseParameter(chunk, 0);
     }
     
     private boolean processFontEscape(TerminalModel model, String sequence) {
+        if (!sequence.isEmpty() && (sequence.charAt(0) == '>' || sequence.charAt(0) == '?' || sequence.charAt(0) == '<')) {
+            // Private SGR sequences such as xterm's modifyOtherKeys (CSI > 4; 2 m)
+            // are not style changes; ignore them rather than misparsing their parameters.
+            return true;
+        }
         Style oldStyle = model.getStyle();
         // Grab the *raw* foreground and background colours. This preserves their 'null'ness in the
         // case that a style has no explicit fg/bg, and must use the current default. This is important

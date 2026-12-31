@@ -52,7 +52,13 @@ public class XTermEscapeAction implements TerminalAction {
     public void perform(TerminalModel model) {
         int index = sequence.indexOf(';');
         if (index != -1) {
-            int ps = Integer.parseInt(sequence.substring(0, index));
+            int ps;
+            try {
+                ps = Integer.parseInt(sequence.substring(0, index));
+            } catch (NumberFormatException ex) {
+                Log.warn("Unsupported XTerm escape sequence \"" + StringUtilities.escapeForJava(sequence) + "\".");
+                return;
+            }
             String pt = sequence.substring(index + 1);
             switch (ps) {
                 case 0:
