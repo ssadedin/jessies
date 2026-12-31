@@ -62,6 +62,7 @@ public class CSIEscapeAction implements TerminalAction {
         case 'n': return "Device status report";
         case 'r': return "Restore DEC private modes or set scrolling region";
         case 's': return "Save DEC private modes";
+        case 't': return "Window manipulation";
         default: return "Unknown:" + lastChar;
         }
     }
@@ -149,6 +150,8 @@ public class CSIEscapeAction implements TerminalAction {
             }
         case 's':
             return saveDecPrivateModes(midSequence);
+        case 't':
+            return processWindowManipulation(model, midSequence);
         }
         Log.warn("unknown CSI sequence " + StringUtilities.escapeForJava(sequence));
         return false;
@@ -332,7 +335,8 @@ public class CSIEscapeAction implements TerminalAction {
         int type = seq.isEmpty() ? 0 : Integer.parseInt(seq);
         boolean fromTop = (type >= 1);
         boolean toBottom = (type != 1);
-        model.eraseInPage(fromTop, toBottom);
+        boolean clearGraphics = (type == 2 || type == 3);
+        model.eraseInPage(fromTop, toBottom, clearGraphics);
         return true;
     }
     
@@ -375,6 +379,34 @@ public class CSIEscapeAction implements TerminalAction {
             model.moveCursorVertically(yDirection * count);
         }
         return true;
+    }
+    
+    private boolean processWindowManipulation(TerminalModel model, String sequence) {
+        int argument;
+        try {
+            argument = sequence.isEmpty() ? 0 : Integer.parseInt(sequence);
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+        switch (argument) {
+            case 14: {
+                Dimension pixels = model.getContentPixelSize();
+                control.sendUtf8String(Ascii.ESC + "[4;" + pixels.height + ";" + pixels.width + "t");
+                return true;
+            }
+            case 16: {
+                Dimension cell = model.getCellPixelSize();
+                control.sendUtf8String(Ascii.ESC + "[6;" + cell.height + ";" + cell.width + "t");
+                return true;
+            }
+            case 18: {
+                Dimension cells = new Dimension(model.getWidth(), model.getDisplayHeight());
+                control.sendUtf8String(Ascii.ESC + "[8;" + cells.height + ";" + cells.width + "t");
+                return true;
+            }
+            default:
+                return false;
+        }
     }
     
     private boolean processDeviceStatusReport(TerminalModel model, String sequence) {

@@ -10,6 +10,7 @@ import e.gui.*;
 import e.util.*;
 
 import terminator.*;
+import terminator.graphics.*;
 import terminator.model.*;
 import terminator.terminal.*;
 import terminator.view.highlight.*;
@@ -209,6 +210,7 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
         setFont(preferences.getFont(TerminatorPreferences.FONT));
         setBackground(preferences.getColor(TerminatorPreferences.BACKGROUND_COLOR));
         sizeChanged();
+        repaint();
     }
     
     public BirdsEye getBirdsEye() {
@@ -345,6 +347,13 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
         result.width /= character.width;
         result.height /= character.height;
         return result;
+    }
+    
+    /** The exact size of the character grid in pixels, matching ws_xpixel/ws_ypixel. */
+    public Dimension getContentPixelSize() {
+        Dimension chars = getVisibleSizeInCharacters();
+        Dimension character = getCharUnitSize();
+        return new Dimension(chars.width * character.width, chars.height * character.height);
     }
     
     // Methods used by TerminalModel in order to update the display.
@@ -843,6 +852,115 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
         return image;
     }
     
+    private static final class RenderPlacement {
+        final GraphicPlacement placement;
+        final BufferedImage image;
+        final int sourceX;
+        final int sourceY;
+        final int sourceWidth;
+        final int sourceHeight;
+        final int destX;
+        final int destY;
+        final int destWidth;
+        final int destHeight;
+        
+        RenderPlacement(GraphicPlacement placement, BufferedImage image, int sourceX, int sourceY,
+                        int sourceWidth, int sourceHeight, int destX, int destY, int destWidth, int destHeight) {
+            this.placement = placement;
+            this.image = image;
+            this.sourceX = sourceX;
+            this.sourceY = sourceY;
+            this.sourceWidth = sourceWidth;
+            this.sourceHeight = sourceHeight;
+            this.destX = destX;
+            this.destY = destY;
+            this.destWidth = destWidth;
+            this.destHeight = destHeight;
+        }
+    }
+    
+    private final class GraphicsRenderer {
+        private final Insets insets;
+        private final Dimension cell;
+        
+        GraphicsRenderer(Insets insets, Dimension cell) {
+            this.insets = insets;
+            this.cell = cell;
+        }
+        
+        private ArrayList<RenderPlacement> collect(Rectangle clip) {
+            ArrayList<RenderPlacement> rendered = new ArrayList<>();
+            GraphicsStore store = model.getGraphicsStore();
+            for (GraphicPlacement placement : store.getPlacements()) {
+                if (placement.alternateScreen != model.usingAlternateBuffer()) {
+                    continue;
+                }
+                GraphicImage image = store.getImage(placement.imageId);
+                if (image == null || image.image == null) {
+                    continue;
+                }
+                int lineIndex = model.getGraphicsLineIndex(placement.anchorLine);
+                if (lineIndex < 0) {
+                    continue;
+                }
+                int sourceX = placement.sourceX;
+                int sourceY = placement.sourceY;
+                int sourceWidth = Math.min(placement.sourceWidth, image.width - sourceX);
+                int sourceHeight = Math.min(placement.sourceHeight, image.height - sourceY);
+                if (sourceX < 0 || sourceY < 0 || sourceWidth <= 0 || sourceHeight <= 0) {
+                    continue;
+                }
+                int destWidth = placement.getDestinationWidth(cell.width, cell.height);
+                int destHeight = placement.getDestinationHeight(cell.width, cell.height);
+                if (destWidth <= 0 || destHeight <= 0) {
+                    continue;
+                }
+                int destX = insets.left + placement.column * cell.width + placement.getDestinationOffsetX(cell.width);
+                int destY = insets.top + lineIndex * cell.height + placement.getDestinationOffsetY(cell.height);
+                if (destX >= clip.x + clip.width || destY >= clip.y + clip.height
+                        || destX + destWidth <= clip.x || destY + destHeight <= clip.y) {
+                    continue;
+                }
+                rendered.add(new RenderPlacement(placement, image.image, sourceX, sourceY, sourceWidth, sourceHeight,
+                        destX, destY, destWidth, destHeight));
+            }
+            rendered.sort(new Comparator<RenderPlacement>() {
+                public int compare(RenderPlacement a, RenderPlacement b) {
+                    int cmp = Integer.compare(a.placement.zIndex, b.placement.zIndex);
+                    if (cmp != 0) return cmp;
+                    cmp = Long.compare(a.placement.imageId, b.placement.imageId);
+                    if (cmp != 0) return cmp;
+                    cmp = Long.compare(a.placement.placementId, b.placement.placementId);
+                    if (cmp != 0) return cmp;
+                    return Long.compare(a.placement.creationOrder, b.placement.creationOrder);
+                }
+            });
+            return rendered;
+        }
+        
+        void paint(Graphics2D g, ArrayList<RenderPlacement> rendered, boolean negativeZ) {
+            for (RenderPlacement renderedPlacement : rendered) {
+                boolean isNegative = renderedPlacement.placement.zIndex < 0;
+                if (isNegative != negativeZ) {
+                    continue;
+                }
+                if (renderedPlacement.placement.sampling == 2) {
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                } else {
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                }
+                g.drawImage(renderedPlacement.image,
+                        renderedPlacement.destX, renderedPlacement.destY,
+                        renderedPlacement.destX + renderedPlacement.destWidth,
+                        renderedPlacement.destY + renderedPlacement.destHeight,
+                        renderedPlacement.sourceX, renderedPlacement.sourceY,
+                        renderedPlacement.sourceX + renderedPlacement.sourceWidth,
+                        renderedPlacement.sourceY + renderedPlacement.sourceHeight,
+                        null);
+            }
+        }
+    }
+    
     @Override public void paintComponent(Graphics oldGraphics) {
         Stopwatch.Timer timer = paintComponentStopwatch.start();
         try {
@@ -884,9 +1002,11 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
             final Location selectionStart = selectionHighlighter.getStart();
             final Location selectionEnd = selectionHighlighter.getEnd();
             final boolean hasSelection = selectionStart != null;
+            GraphicsRenderer graphicsRenderer = new GraphicsRenderer(insets, charUnitSize);
+            ArrayList<RenderPlacement> renderedPlacements = graphicsRenderer.collect(rect);
+            graphicsRenderer.paint(g, renderedPlacements, true);
             
             for (int i = firstTextLine; i <= lastTextLine; i++) {
-                boolean drawCursor = (shouldShowCursor() && i == cursorPosition.getLineIndex());
                 int x = insets.left;
                 int baseline = insets.top + charUnitSize.height * (i + 1) - metrics.getMaxDescent();
                 TextLine textLine = model.getDisplayTextLine(i);
@@ -912,20 +1032,12 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
                     boolean isUrl = urlStart <= start && start < urlEnd;
                     boolean isFind = findStart <= start && start < findEnd;
                     x += paintStyledText(g, metrics, text, style, x, baseline, isUrl, isFind);
-                    if (drawCursor && cursorPosition.charOffsetInRange(start, done)) {
-                        paintCursor(g, textLine.getSubstring(cursorPosition.getCharOffset(), cursorPosition.getCharOffset() + 1), baseline);
-                        drawCursor = false;
-                    }
                 }
                 Color lineBG = textLine.getBackground().get();
                 if (x < maxX && !getBackground().equals(lineBG)) {
                     // Fill the rest of the line with line's default background
                     g.setColor(lineBG);
                     g.fillRect(x, baseline - metrics.getMaxAscent() - metrics.getLeading(), maxX - x, charUnitSize.height);
-                }
-                if (drawCursor) {
-                    // A cursor at the end of the line is in a position past the end of the text.
-                    paintCursor(g, "", baseline);
                 }
                 if (hasSelection && selectionStart.getLineIndex() <= i && i <= selectionEnd.getLineIndex()) {
                     boolean blockMode = selectionHighlighter.isBlockMode();
@@ -949,6 +1061,22 @@ public class TerminalView extends JComponent implements FocusListener, Scrollabl
                     int h = charUnitSize.height;
 
                     g.fillRect(x, y, w, h);
+                }
+            }
+            graphicsRenderer.paint(g, renderedPlacements, false);
+            if (shouldShowCursor()) {
+                int cursorLine = cursorPosition.getLineIndex();
+                if (cursorLine >= firstTextLine && cursorLine <= lastTextLine) {
+                    String characterUnderCursor = "";
+                    if (cursorLine >= 0 && cursorLine < model.getLineCount()) {
+                        TextLine textLine = model.getDisplayTextLine(cursorLine);
+                        int offset = cursorPosition.getCharOffset();
+                        if (offset >= 0 && offset < textLine.length()) {
+                            characterUnderCursor = textLine.getSubstring(offset, offset + 1);
+                        }
+                    }
+                    int baseline = insets.top + charUnitSize.height * (cursorLine + 1) - metrics.getMaxDescent();
+                    paintCursor(g, characterUnderCursor, baseline);
                 }
             }
         } finally {

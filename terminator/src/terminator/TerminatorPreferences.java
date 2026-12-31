@@ -67,6 +67,9 @@ public class TerminatorPreferences extends Preferences {
      */
     public static final String ENABLE_TERMINAL_CLIPBOARD_ACCESS = "enableTerminalClipboardAccess";
     
+    /** Whether terminal applications may display images with the Kitty graphics protocol. */
+    public static final String ENABLE_TERMINAL_GRAPHICS = "enableTerminalGraphics";
+    
     /**
      * LLM suggestions (see terminator/doc/llm-suggestions-plan.md and terminator.llm.LlmSettings).
      * Nothing is ever sent unless the user asks, and then only if LLM_ENABLED is true.
@@ -119,6 +122,7 @@ public class TerminatorPreferences extends Preferences {
         addPreference("Behavior", USE_ALT_AS_META, Boolean.FALSE, "Use alt key as meta key (for Emacs)");
         addPreference("Behavior", LOG_TERMINAL_ACTIVITY, Boolean.TRUE, "Log terminal activity in $HOME/.terminator/logs/");
         addPreference("Behavior", ENABLE_TERMINAL_CLIPBOARD_ACCESS, Boolean.FALSE, "Enable clipboard access from terminal commands");
+        addPreference("Behavior", ENABLE_TERMINAL_GRAPHICS, Boolean.TRUE, "Enable terminal graphics (Kitty protocol)");
         addPreference("Behavior", ERROR_LINK_CMD, "", "Error link handling script");
         
         addPreference("Appearance", ANTI_ALIAS, Boolean.TRUE, "Anti-alias text");

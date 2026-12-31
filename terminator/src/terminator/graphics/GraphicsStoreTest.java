@@ -3,6 +3,7 @@ package terminator.graphics;
 import java.util.*;
 import org.jessies.test.*;
 import terminator.Palettes;
+import terminator.model.Location;
 import terminator.model.TextLine;
 import static org.jessies.test.Assert.*;
 
@@ -12,6 +13,7 @@ public final class GraphicsStoreTest {
         int firstDisplayLine;
         int cursorLine;
         int cursorColumn;
+        boolean alternateScreen;
         
         TestContext(int lineCount) {
             for (int i = 0; i < lineCount; ++i) {
@@ -42,6 +44,10 @@ public final class GraphicsStoreTest {
         
         public int getCursorColumn() {
             return cursorColumn;
+        }
+        
+        public boolean isAlternateScreen() {
+            return alternateScreen;
         }
     }
     
@@ -181,6 +187,82 @@ public final class GraphicsStoreTest {
         Assert.contains(execute(store, context, relative).message, "EINVAL");
         GraphicsOperation feature = feed("Ga=q,i=1,e=T");
         Assert.contains(execute(store, context, feature).message, "feature queries");
+    }
+    
+    @Test private static void testCursorMovementAndStaticPlacements() {
+        GraphicsStore store = new GraphicsStore();
+        TestContext context = new TestContext(5);
+        GraphicsOperation placed = feed("Ga=T,f=24,s=1,v=1,i=1,c=2,r=1;/wAA");
+        GraphicsStore.Result result = execute(store, context, placed);
+        Assert.equals(result.placement.cellColumns, 2);
+        Assert.equals(result.placement.cellRows, 1);
+        Location moved = GraphicsAction.cursorAfterPlacement(new Location(0, 0), 0, 80, 24, result.placement);
+        Assert.equals(moved.getLineIndex(), 1);
+        Assert.equals(moved.getCharOffset(), 2);
+        
+        Location clamped = GraphicsAction.cursorAfterPlacement(new Location(4, 79), 0, 80, 5, result.placement);
+        Assert.equals(clamped.getLineIndex(), 4);
+        Assert.equals(clamped.getCharOffset(), 79);
+        
+        GraphicsOperation staticPlacement = feed("Ga=p,i=1,C=1");
+        GraphicsStore.Result staticResult = execute(store, context, staticPlacement);
+        Assert.equals(staticResult.placement.cursorStatic, true);
+    }
+    
+    @Test private static void testPlacementGeometryAcrossCellSizes() {
+        GraphicsStore store = new GraphicsStore();
+        TestContext context = new TestContext(3);
+        // 10x20 cell at placement creation; two columns one row.
+        GraphicsStore.Result explicit = execute(store, context, feed("Ga=T,f=24,s=1,v=1,i=1,c=2,r=1;/wAA"));
+        GraphicPlacement explicitPlacement = explicit.placement;
+        Assert.equals(explicitPlacement.getDestinationWidth(20, 40), 40);
+        Assert.equals(explicitPlacement.getDestinationHeight(20, 40), 40);
+        
+        // No c/r: uses source pixel size scaled by the smaller cell-size ratio.
+        GraphicsOperation natural = feed("Ga=t,f=24,s=1,v=1,i=2;/wAA");
+        execute(store, context, natural);
+        GraphicsStore.Result naturalPlacement = execute(store, context, feed("Ga=p,i=2"));
+        Assert.equals(naturalPlacement.placement.getDestinationWidth(20, 40), 2);
+        Assert.equals(naturalPlacement.placement.getDestinationHeight(20, 40), 2);
+    }
+    
+    @Test private static void testLineLifecyclePruning() {
+        GraphicsStore store = new GraphicsStore();
+        TestContext context = new TestContext(4);
+        execute(store, context, feed("Ga=T,f=24,s=1,v=1,i=1;/wAA"));
+        TextLine firstAnchor = store.getPlacements().get(0).anchorLine;
+        context.cursorLine = 2;
+        execute(store, context, feed("Ga=p,i=1"));
+        Assert.equals(store.getPlacements().size(), 2);
+        
+        store.removePlacementsForLine(firstAnchor);
+        Assert.equals(store.getPlacements().size(), 1);
+        Assert.equals(store.getImageCount(), 1);
+        
+        Set<TextLine> live = Collections.newSetFromMap(new IdentityHashMap<>());
+        live.add(context.lines.get(2));
+        store.retainPlacementsAnchoredIn(live);
+        Assert.equals(store.getPlacements().size(), 1);
+        
+        live.clear();
+        store.retainPlacementsAnchoredIn(live);
+        Assert.equals(store.getPlacements().size(), 0);
+        // Pruning placements does not destroy image data until an uppercase delete or eviction.
+        Assert.equals(store.getImageCount(), 1);
+    }
+    
+    @Test private static void testAlternateScreenPlacementsCanBeDiscarded() {
+        GraphicsStore store = new GraphicsStore();
+        TestContext context = new TestContext(4);
+        execute(store, context, feed("Ga=T,f=24,s=1,v=1,i=1;/wAA"));
+        context.alternateScreen = true;
+        execute(store, context, feed("Ga=p,i=1"));
+        Assert.equals(store.getPlacements().size(), 2);
+        Assert.equals(store.getPlacements().get(0).alternateScreen, false);
+        Assert.equals(store.getPlacements().get(1).alternateScreen, true);
+        store.removePlacementsOnAlternateScreen();
+        Assert.equals(store.getPlacements().size(), 1);
+        Assert.equals(store.getPlacements().get(0).alternateScreen, false);
     }
     
     @Test private static void testResponseFormatting() {

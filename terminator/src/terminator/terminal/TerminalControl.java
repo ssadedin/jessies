@@ -65,6 +65,8 @@ public class TerminalControl {
     
     private final GraphicsProtocol graphicsProtocol = new GraphicsProtocol();
     private boolean graphicsApcAwaitingStringTerminator;
+    private boolean ignoringGraphicsApc;
+    private boolean ignoringGraphicsApcAwaitingSt;
     private final ApcLogFilter apcLogFilter = new ApcLogFilter();
     
     // Buffer of TerminalActions to perform.
@@ -214,6 +216,8 @@ public class TerminalControl {
         graphicsProtocol.reset();
         apcLogFilter.reset();
         graphicsApcAwaitingStringTerminator = false;
+        ignoringGraphicsApc = false;
+        ignoringGraphicsApcAwaitingSt = false;
         invokeCharacterSet(0);
         designateCharacterSet(0, 'B');
         designateCharacterSet(1, 'B');
@@ -389,6 +393,19 @@ public class TerminalControl {
             }
         }
         
+        if (ignoringGraphicsApc) {
+            if (ignoringGraphicsApcAwaitingSt) {
+                ignoringGraphicsApcAwaitingSt = false;
+                if (ch == '\\') {
+                    ignoringGraphicsApc = false;
+                    return;
+                }
+            }
+            if (ch == Ascii.ESC) {
+                ignoringGraphicsApcAwaitingSt = true;
+            }
+            return;
+        }
         if (graphicsApcAwaitingStringTerminator) {
             graphicsApcAwaitingStringTerminator = false;
             if (ch == '\\') {
@@ -435,7 +452,12 @@ public class TerminalControl {
         }
         if (escapeParser != null && escapeParser.isEmptySequence() && ch == '_') {
             escapeParser = null;
-            graphicsProtocol.startApc();
+            if (Terminator.getPreferences().getBoolean(TerminatorPreferences.ENABLE_TERMINAL_GRAPHICS)) {
+                graphicsProtocol.startApc();
+            } else {
+                ignoringGraphicsApc = true;
+                ignoringGraphicsApcAwaitingSt = false;
+            }
             return;
         }
         if (escapeParser != null && countsTowardsEscapeSequence(ch)) {

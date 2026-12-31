@@ -24,15 +24,58 @@ public final class GraphicPlacement {
     public final int zIndex;
     public final int sampling;
     public final boolean cursorStatic;
+    public final boolean alternateScreen;
     public final int cellWidth;
     public final int cellHeight;
     public final long creationOrder;
+    
+    private static final int MAX_DIMENSION = 1_000_000;
+    
+    private static int clampPixels(long value) {
+        return (int) Math.max(1L, Math.min(MAX_DIMENSION, value));
+    }
+    
+    /** Destination width in pixels at the supplied cell size. */
+    public int getDestinationWidth(int currentCellWidth, int currentCellHeight) {
+        if (columns > 0) {
+            return clampPixels((long) columns * currentCellWidth);
+        }
+        if (rows > 0) {
+            double width = rows * (double) currentCellHeight * sourceWidth / Math.max(1, sourceHeight);
+            return clampPixels(Math.round(width));
+        }
+        double scale = Math.min(currentCellWidth / (double) Math.max(1, cellWidth), currentCellHeight / (double) Math.max(1, cellHeight));
+        return clampPixels(Math.round(sourceWidth * scale));
+    }
+    
+    /** Destination height in pixels at the supplied cell size. */
+    public int getDestinationHeight(int currentCellWidth, int currentCellHeight) {
+        if (rows > 0) {
+            return clampPixels((long) rows * currentCellHeight);
+        }
+        if (columns > 0) {
+            double height = columns * (double) currentCellWidth * sourceHeight / Math.max(1, sourceWidth);
+            return clampPixels(Math.round(height));
+        }
+        double scale = Math.min(currentCellWidth / (double) Math.max(1, cellWidth), currentCellHeight / (double) Math.max(1, cellHeight));
+        return clampPixels(Math.round(sourceHeight * scale));
+    }
+    
+    public int getDestinationOffsetX(int currentCellWidth) {
+        long value = Math.round(offsetX * currentCellWidth / (double) Math.max(1, cellWidth));
+        return (int) Math.max(0L, Math.min(MAX_DIMENSION, value));
+    }
+    
+    public int getDestinationOffsetY(int currentCellHeight) {
+        long value = Math.round(offsetY * currentCellHeight / (double) Math.max(1, cellHeight));
+        return (int) Math.max(0L, Math.min(MAX_DIMENSION, value));
+    }
     
     GraphicPlacement(long imageId, long placementId, TextLine anchorLine, int column,
                      int sourceX, int sourceY, int sourceWidth, int sourceHeight,
                      int offsetX, int offsetY, int columns, int rows,
                      int cellColumns, int cellRows, int zIndex, int sampling,
-                     boolean cursorStatic, int cellWidth, int cellHeight, long creationOrder) {
+                     boolean cursorStatic, boolean alternateScreen, int cellWidth, int cellHeight, long creationOrder) {
         this.imageId = imageId;
         this.placementId = placementId;
         this.anchorLine = anchorLine;
@@ -50,6 +93,7 @@ public final class GraphicPlacement {
         this.zIndex = zIndex;
         this.sampling = sampling;
         this.cursorStatic = cursorStatic;
+        this.alternateScreen = alternateScreen;
         this.cellWidth = cellWidth;
         this.cellHeight = cellHeight;
         this.creationOrder = creationOrder;

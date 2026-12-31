@@ -32,15 +32,7 @@ public final class GraphicsAction implements TerminalAction {
             }
             
             public int getLineIndex(TextLine line) {
-                if (line == null) {
-                    return -1;
-                }
-                for (int i = 0; i < model.getLineCount(); ++i) {
-                    if (model.getTextLine(i) == line) {
-                        return i;
-                    }
-                }
-                return -1;
+                return model.getGraphicsLineIndex(line);
             }
             
             public int getCursorLineIndex() {
@@ -50,14 +42,26 @@ public final class GraphicsAction implements TerminalAction {
             public int getCursorColumn() {
                 return model.getCursorPosition().getCharOffset();
             }
+            
+            public boolean isAlternateScreen() {
+                return model.usingAlternateBuffer();
+            }
         };
         GraphicsStore.Result result = model.getGraphicsStore().execute(
                 operation, context, anchorLine, cursor.getCharOffset(),
                 Math.max(1, cell.width), Math.max(1, cell.height));
+        GraphicsCommand command = operation.command;
+        if (result.placement != null && !result.placement.cursorStatic) {
+            Location moved = cursorAfterPlacement(cursor, model.getFirstDisplayLine(), model.getWidth(), model.getDisplayHeight(), result.placement);
+            model.setCursorPosition(moved.getCharOffset() + 1, moved.getLineIndex() - model.getFirstDisplayLine() + 1);
+        }
+        if (command != null && (command.action == 'T' || command.action == 'p' || command.action == 'd')
+                && (result.message == null || result.message.equals("OK"))) {
+            model.graphicsChanged();
+        }
         if (result.message == null) {
             return;
         }
-        GraphicsCommand command = operation.command;
         if (command == null || !command.hasIdentifier()) {
             return;
         }
@@ -66,6 +70,15 @@ public final class GraphicsAction implements TerminalAction {
             return;
         }
         control.sendUtf8String(formatResponse(command, result));
+    }
+    
+    static Location cursorAfterPlacement(Location cursor, int firstDisplayLine, int displayWidth, int displayHeight, GraphicPlacement placement) {
+        int currentDisplayRow = cursor.getLineIndex() - firstDisplayLine;
+        long newColumn = (long) cursor.getCharOffset() + Math.max(0, placement.cellColumns);
+        long newRow = (long) currentDisplayRow + Math.max(0, placement.cellRows);
+        newColumn = Math.min(Math.max(0L, newColumn), Math.max(0L, displayWidth - 1L));
+        newRow = Math.min(Math.max(0L, newRow), Math.max(0L, displayHeight - 1L));
+        return new Location(firstDisplayLine + (int) newRow, (int) newColumn);
     }
     
     static String formatResponse(GraphicsCommand command, GraphicsStore.Result result) {

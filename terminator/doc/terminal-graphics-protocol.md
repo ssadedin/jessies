@@ -1,6 +1,6 @@
 # Terminal Graphics Protocol Support — Design Proposal
 
-Status: phase 1 implemented · Branch: `feat-graphics`
+Status: phase 2 implemented · Branch: `feat-graphics`
 
 ## 1. Summary
 

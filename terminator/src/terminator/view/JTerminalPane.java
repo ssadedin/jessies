@@ -34,6 +34,7 @@ public class JTerminalPane extends JPanel {
     private String name;
     private boolean wasCreatedAsNewShell;
     private Dimension currentSizeInChars;
+    private Dimension currentSizeInPixels;
     private MenuItemProvider menuItemProvider;
     protected boolean copyMode = false;
     protected boolean visualSelect = false;
@@ -274,9 +275,10 @@ public class JTerminalPane extends JPanel {
 
     private void updateTerminalSize() {
         Dimension size = view.getVisibleSizeInCharacters();
-        if (size.equals(currentSizeInChars) == false) {
+        Dimension pixelSize = view.getContentPixelSize();
+        if (size.equals(currentSizeInChars) == false || pixelSize.equals(currentSizeInPixels) == false) {
             try {
-                control.sizeChanged(size, view.getVisibleSize());
+                control.sizeChanged(size, pixelSize);
                 if (host != null) {
                     host.setTerminalSize(size);
                 }
@@ -286,6 +288,7 @@ public class JTerminalPane extends JPanel {
                 }
             }
             currentSizeInChars = size;
+            currentSizeInPixels = pixelSize;
         }
     }
 

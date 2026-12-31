@@ -24,6 +24,7 @@ public class TerminalModel {
     private int maxLineWidth = width;
     private int flushes = 0;
     private final GraphicsStore graphicsStore = new GraphicsStore();
+    private IdentityHashMap<TextLine, Integer> graphicsLineIndexCache;
     
     // Used for reducing the number of lines changed events sent up to the view.
     private int firstLineChanged;
@@ -154,6 +155,8 @@ public class TerminalModel {
         resetCursorPosition();
         
         // Redraw ourselves.
+        invalidateGraphicsLineIndices();
+        retainGraphicsForLiveLines();
         view.repaint();
         checkInvariant();
     }
@@ -240,6 +243,9 @@ public class TerminalModel {
             int index = getFirstDisplayLine() + i;
             linesChangedFrom(index);
         }
+        graphicsStore.removePlacementsOnAlternateScreen();
+        invalidateGraphicsLineIndices();
+        retainGraphicsForLiveLines();
         view.repaint();
         checkInvariant();
     }
@@ -370,6 +376,50 @@ public class TerminalModel {
         return view.getCharUnitSize();
     }
     
+    public int getDisplayHeight() {
+        return height;
+    }
+    
+    public Dimension getContentPixelSize() {
+        Dimension cell = getCellPixelSize();
+        return new Dimension(width * cell.width, height * cell.height);
+    }
+    
+    public int getGraphicsLineIndex(TextLine line) {
+        if (line == null) {
+            return -1;
+        }
+        if (graphicsLineIndexCache == null) {
+            graphicsLineIndexCache = new IdentityHashMap<>();
+            for (int i = 0; i < textLines.size(); ++i) {
+                graphicsLineIndexCache.put(textLines.get(i), i);
+            }
+        }
+        Integer index = graphicsLineIndexCache.get(line);
+        return index == null ? -1 : index;
+    }
+    
+    private void invalidateGraphicsLineIndices() {
+        graphicsLineIndexCache = null;
+    }
+    
+    private void retainGraphicsForLiveLines() {
+        Set<TextLine> liveLines = Collections.newSetFromMap(new IdentityHashMap<>());
+        liveLines.addAll(textLines);
+        if (savedScreen != null) {
+            Collections.addAll(liveLines, savedScreen);
+        }
+        if (alternateScreen != null) {
+            Collections.addAll(liveLines, alternateScreen);
+        }
+        graphicsStore.retainPlacementsAnchoredIn(liveLines);
+    }
+    
+    public void graphicsChanged() {
+        invalidateGraphicsLineIndices();
+        view.repaint();
+    }
+    
     public Location getCursorPosition() {
         return cursorPosition;
     }
@@ -431,18 +481,21 @@ public class TerminalModel {
                 // do.  This makes vim work better.  Also, if we're using the alternate buffer, we
                 // don't add anything going off the top into the history.
                 int removeIndex = firstDisplayLine + firstScrollLineIndex;
-                textLines.remove(removeIndex);
+                TextLine removed = textLines.remove(removeIndex);
+                graphicsStore.removePlacementsForLine(removed);
                 linesChangedFrom(removeIndex);
                 view.repaint();
             } else {
                 cursorPosition = new Location(index, cursorPosition.getCharOffset());
             }
         } else {
-            textLines.remove(firstDisplayLine + lastScrollLineIndex);
+            TextLine removed = textLines.remove(firstDisplayLine + lastScrollLineIndex);
+            graphicsStore.removePlacementsForLine(removed);
             textLines.add(index, lineToInsert);
             linesChangedFrom(index);
             cursorPosition = new Location(index, cursorPosition.getCharOffset());
         }
+        invalidateGraphicsLineIndices();
         checkInvariant();
     }
     
@@ -487,7 +540,8 @@ public class TerminalModel {
             for (int i = 0; i < (this.height - height); i++) {
                 int lineToRemove = textLines.size() - 1;
                 if (usingAlternateBuffer() || (getTextLine(lineToRemove).length() == 0 && cursorPosition.getLineIndex() != lineToRemove)) {
-                    textLines.remove(lineToRemove);
+                    TextLine removed = textLines.remove(lineToRemove);
+                    graphicsStore.removePlacementsForLine(removed);
                 }
             }
         } else if (this.height < height) {
@@ -503,6 +557,7 @@ public class TerminalModel {
         while (getFirstDisplayLine() < 0) {
             textLines.add(new TextLine(Palettes.getBackgroundInk()));
         }
+        invalidateGraphicsLineIndices();
         checkInvariant();
     }
     
@@ -690,9 +745,18 @@ public class TerminalModel {
     }
     
     /** Erases from either the top or the cursor, to either the bottom or the cursor. */
-    public void eraseInPage(boolean fromTop, boolean toBottom) {
+    public void eraseInPage(boolean fromTop, boolean toBottom, boolean clearGraphics) {
         if (!fromTop && !toBottom) {
             throw new IllegalArgumentException("fromTop=" + fromTop + " toBottom=" + toBottom);
+        }
+        if (clearGraphics) {
+            ArrayList<TextLine> screenLines = new ArrayList<>();
+            int first = getFirstDisplayLine();
+            for (int i = first; i < first + height; ++i) {
+                screenLines.add(getTextLine(i));
+            }
+            graphicsStore.removePlacementsForLines(screenLines);
+            view.repaint();
         }
         // Should produce "hi\nwo":
         // echo $'\n\n\nworld\x1b[A\rhi\x1b[B\x1b[J'
@@ -783,7 +847,9 @@ public class TerminalModel {
         int addIndex = getFirstDisplayLine() + firstScrollLineIndex;
         int removeIndex = getFirstDisplayLine() + lastScrollLineIndex + 1;
         textLines.add(addIndex, new TextLine(Palettes.getBackgroundInk()));
-        textLines.remove(removeIndex);
+        TextLine removed = textLines.remove(removeIndex);
+        graphicsStore.removePlacementsForLine(removed);
+        invalidateGraphicsLineIndices();
         lineIsDirty(addIndex);
         linesChangedFrom(addIndex);
         view.repaint();
@@ -798,8 +864,10 @@ public class TerminalModel {
         int removeIndex = up ? top : bottom;
         while (count-- > 0) {
             textLines.add(addIndex, new TextLine(Palettes.getBackgroundInk()));
-            textLines.remove(removeIndex);
+            TextLine removed = textLines.remove(removeIndex);
+            graphicsStore.removePlacementsForLine(removed);
         }
+        invalidateGraphicsLineIndices();
         lineIsDirty(addIndex);
         linesChangedFrom(addIndex);
         view.repaint();
@@ -811,7 +879,9 @@ public class TerminalModel {
         int removeIndex = cursorPosition.getLineIndex();
         int addIndex = getFirstDisplayLine() + lastScrollLineIndex + 1;
         textLines.add(addIndex, new TextLine(Palettes.getBackgroundInk()));
-        textLines.remove(removeIndex);
+        TextLine removed = textLines.remove(removeIndex);
+        graphicsStore.removePlacementsForLine(removed);
+        invalidateGraphicsLineIndices();
         lineIsDirty(removeIndex);
         linesChangedFrom(removeIndex);
         view.repaint();

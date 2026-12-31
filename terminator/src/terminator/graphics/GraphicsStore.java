@@ -18,6 +18,7 @@ public final class GraphicsStore {
         int getLineIndex(TextLine line);
         int getCursorLineIndex();
         int getCursorColumn();
+        boolean isAlternateScreen();
     }
     
     public static final class Result {
@@ -25,12 +26,18 @@ public final class GraphicsStore {
         public final long responseImageId;
         public final long responseImageNumber;
         public final long responsePlacementId;
+        public final GraphicPlacement placement;
         
-        Result(String message, long responseImageId, long responseImageNumber, long responsePlacementId) {
+        Result(String message, long responseImageId, long responseImageNumber, long responsePlacementId, GraphicPlacement placement) {
             this.message = message;
             this.responseImageId = responseImageId;
             this.responseImageNumber = responseImageNumber;
             this.responsePlacementId = responsePlacementId;
+            this.placement = placement;
+        }
+        
+        Result(String message, long responseImageId, long responseImageNumber, long responsePlacementId) {
+            this(message, responseImageId, responseImageNumber, responsePlacementId, null);
         }
     }
     
@@ -129,12 +136,13 @@ public final class GraphicsStore {
         }
         
         long responsePlacement = 0;
+        GraphicPlacement placement = null;
         if (command.action == 'T') {
-            addPlacement(actualId, image, command, anchorLine, column, cellWidth, cellHeight,
-                    command.imageId != 0 || command.imageNumber != 0);
+            placement = addPlacement(actualId, image, command, anchorLine, column, cellWidth, cellHeight,
+                    command.imageId != 0 || command.imageNumber != 0, context.isAlternateScreen());
             responsePlacement = (command.imageId != 0 || command.imageNumber != 0) ? command.placementId : 0;
         }
-        return ok(responseId, responseNumber, responsePlacement);
+        return new Result("OK", responseId, responseNumber, responsePlacement, placement);
     }
     
     private Result place(GraphicsCommand command, Context context, TextLine anchorLine, int column, int cellWidth, int cellHeight) {
@@ -162,13 +170,13 @@ public final class GraphicsStore {
             return error("ENOENT: image not found", command.imageId, command.imageNumber, command.placementId);
         }
         image.useCounter = ++accessCounter;
-        addPlacement(resolvedId, image, command, anchorLine, column, cellWidth, cellHeight, true);
-        return ok(command.imageId != 0 ? command.imageId : resolvedId, command.imageNumber, command.placementId);
+        GraphicPlacement placement = addPlacement(resolvedId, image, command, anchorLine, column, cellWidth, cellHeight, true, context.isAlternateScreen());
+        return new Result("OK", command.imageId != 0 ? command.imageId : resolvedId, command.imageNumber, command.placementId, placement);
     }
     
-    private void addPlacement(long resolvedImageId, GraphicImage image, GraphicsCommand command,
+    private GraphicPlacement addPlacement(long resolvedImageId, GraphicImage image, GraphicsCommand command,
                               TextLine anchorLine, int column, int cellWidth, int cellHeight,
-                              boolean placementIdValid) {
+                              boolean placementIdValid, boolean alternateScreen) {
         long placementId = placementIdValid ? command.placementId : 0;
         if (placementId != 0) {
             for (Iterator<GraphicPlacement> it = placements.iterator(); it.hasNext(); ) {
@@ -210,9 +218,10 @@ public final class GraphicsStore {
                 resolvedImageId, placementId, anchorLine, column,
                 sx, sy, sw, sh, command.offsetX, command.offsetY,
                 command.columns, command.rows, cellColumns, cellRows,
-                command.zIndex, command.sampling, command.cursorStatic,
+                command.zIndex, command.sampling, command.cursorStatic, alternateScreen,
                 cellW, cellH, ++placementCounter);
         placements.add(placement);
+        return placement;
     }
     
     private Result delete(GraphicsCommand command, Context context) {
@@ -474,6 +483,51 @@ public final class GraphicsStore {
         placements.clear();
         numberToId.clear();
         usedBytes = 0;
+    }
+    
+    /** Remove all placements that belong to an alternate screen. */
+    public synchronized void removePlacementsOnAlternateScreen() {
+        for (Iterator<GraphicPlacement> it = placements.iterator(); it.hasNext(); ) {
+            if (it.next().alternateScreen) {
+                it.remove();
+            }
+        }
+    }
+    
+    /** Remove placements attached to a line that is no longer part of the model. */
+    public synchronized void removePlacementsForLine(TextLine line) {
+        if (line == null) {
+            return;
+        }
+        for (Iterator<GraphicPlacement> it = placements.iterator(); it.hasNext(); ) {
+            if (it.next().anchorLine == line) {
+                it.remove();
+            }
+        }
+    }
+    
+    /** Remove placements attached to any of the given lines (for example, a cleared screen). */
+    public synchronized void removePlacementsForLines(Collection<TextLine> lines) {
+        if (lines.isEmpty()) {
+            return;
+        }
+        Set<TextLine> identities = Collections.newSetFromMap(new IdentityHashMap<>());
+        identities.addAll(lines);
+        for (Iterator<GraphicPlacement> it = placements.iterator(); it.hasNext(); ) {
+            if (identities.contains(it.next().anchorLine)) {
+                it.remove();
+            }
+        }
+    }
+    
+    /** Drop placements whose anchor line is no longer retained anywhere in the model. */
+    public synchronized void retainPlacementsAnchoredIn(Set<TextLine> liveLines) {
+        for (Iterator<GraphicPlacement> it = placements.iterator(); it.hasNext(); ) {
+            GraphicPlacement placement = it.next();
+            if (placement.anchorLine != null && !liveLines.contains(placement.anchorLine)) {
+                it.remove();
+            }
+        }
     }
     
     public synchronized GraphicImage getImage(long imageId) {
